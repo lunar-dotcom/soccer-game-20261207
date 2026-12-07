@@ -71,7 +71,8 @@ function copyTreeSorted(sourceDir: string, targetDir: string): number {
 
 function handIn(): void {
   clearDirectoryContents(outputDir);
-  chmodSync(outputDir, 0o755);
+  // Never chmod outputDir itself: in the grader it is a root-owned mount
+  // point (mode 0777), and chmod by our user fails with EPERM.
   const gameFiles = copyTreeSorted(join(repoRoot, 'game'), join(outputDir, 'game'));
   let shotFiles = 0;
   const shotsSource = join(repoRoot, 'screenshots');
