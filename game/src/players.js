@@ -1,14 +1,14 @@
-// players.js — the player database: 288 named footballers, eighteen per
-// club (2 goalkeepers, 6 defenders, 6 midfielders, 4 forwards), each with
-// six attributes (pace, shooting, passing, defense, stamina, keeping), an
-// age, a shirt number, a transfer value and a weekly wage. Rosters are
-// derived deterministically from the club, so the same names greet you in
-// every mode and every career season.
+// players.js — the player database: 576 named footballers, eighteen per
+// club across 32 clubs (2 goalkeepers, 6 defenders, 6 midfielders,
+// 4 forwards), each with six attributes (pace, shooting, passing, defense,
+// stamina, keeping), an age, a shirt number, a transfer value, a weekly
+// wage and a scouting potential. Rosters are derived deterministically from
+// the club, so the same names greet you in every mode and every season.
 
 import { TEAMS, FIRST_NAMES, LAST_NAMES, clamp, makeRng } from './config.js';
 
 export const SQUAD_SIZE = 18;
-export const TOTAL_PLAYERS = TEAMS.length * SQUAD_SIZE; // 288
+export const TOTAL_PLAYERS = TEAMS.length * SQUAD_SIZE; // 576
 export const ATTRIBUTE_NAMES = ['pace', 'shooting', 'passing', 'defense', 'stamina', 'keeping'];
 
 // Squad shape per club: role, shirt number. The first eleven slots are the
@@ -66,6 +66,11 @@ export function clubRoster(teamIndex) {
       age,
       attributes,
       overall,
+      // Scouting potential: youngsters carry headroom, veterans are who
+      // they are. The academy and the scouts trade in this number.
+      potential: clamp(overall + (age <= 21 ? 6 + Math.floor(rng() * 9)
+        : age <= 25 ? 2 + Math.floor(rng() * 6)
+        : age <= 29 ? Math.floor(rng() * 3) : 0), overall, 97),
       // Transfer value in millions of crowns: rating and youth both cost.
       value: Math.round(Math.max(0.4, Math.pow(Math.max(0, overall - 58), 1.72) * 0.055 *
         (age <= 24 ? 1.35 : age >= 32 ? 0.45 : 1)) * 10) / 10,
@@ -99,7 +104,7 @@ export function playerOverall(player) {
   return Math.round(values.reduce((sum, v, i) => sum + v * weights[i], 0));
 }
 
-// Every named player in the game, club by club (288 entries).
+// Every named player in the game, club by club (576 entries).
 export function allPlayers() {
   return TEAMS.flatMap((_, index) => clubRoster(index));
 }

@@ -1,19 +1,29 @@
 // hud.js — scoreboard and clock, momentum bar, commentary ticker, radar,
-// banners, and every screen: title (six modes), 16-club team selection, cup
-// bracket, league table, manager career hub, transfer market, squad,
-// tactics board, penalty shootout, scenarios, pause, half-time and
-// full-time stats with highlights and goal replays. Buttons register into
+// banners, VAR review overlay, and every screen: title (eight modes),
+// 32-club team selection across two divisions, cup bracket, group
+// tournament tables, league table, manager career hub, transfer market,
+// squad, youth academy, scouting desk, training ground, club finances,
+// set-piece designer, tactics board, penalty shootout, scenarios, pause,
+// half-time and the full-time stats centre (shot map, possession heatmap,
+// momentum graph, highlights, goal replays). Buttons register into
 // G.buttons; main.js turns clicks and keys into actions.
 
-import { VIEW, PITCH, SCREEN, TEAMS, DIFFICULTIES, WEATHERS, MATCH_LENGTHS, clamp } from './config.js';
+import {
+  VIEW, PITCH, SCREEN, TEAMS, DIFFICULTIES, WEATHERS, MATCH_LENGTHS, clamp,
+  DIVISION_NAMES,
+} from './config.js';
 import { roundRect } from './render.js';
-import { clockText, matchMinute, activePlayer, manOfTheMatch } from './match.js';
+import { clockText, matchMinute, activePlayer, manOfTheMatch, HEAT_COLS, HEAT_ROWS } from './match.js';
 import { teamOverall, formationAnchors } from './teams.js';
 import {
-  CUP_ROUND_NAMES, cupUserTie, leagueTable, leagueUserFixture, SCENARIOS,
+  cupUserTie, leagueTable, leagueUserFixture, SCENARIOS,
+  groupTable, tournamentUserFixture, tournamentUserTie, tournamentUserGroup,
 } from './modes.js';
 import {
-  careerTable, careerTopScorers, careerUserFixture, squadAvailabilityReport, careerAwards,
+  careerTable, otherDivisionTable, careerTopScorers, careerUserFixture,
+  squadAvailabilityReport, careerAwards, careerCapacity,
+  TRAINING_FOCUSES, TRAINING_INTENSITIES, TICKET_LEVELS, SET_PIECE_ROUTINES,
+  STADIUM_UPGRADES, CAREER_SEASONS,
 } from './career.js';
 import { TACTIC_DIALS, tacticLabel, tacticsSummary } from './tactics.js';
 import { starPlayer } from './players.js';
@@ -88,46 +98,79 @@ export function drawMatchHud(ctx, G, M, time) {
   drawRadar(ctx, M);
   drawAimAndCharge(ctx, G, M);
   if (M.banner) drawBanner(ctx, M);
+  if (M.phase === 'var' && M.varCheck) drawVarOverlay(ctx, M, time);
+  if (M.phase === 'offsideReplay') {
+    text(ctx, '▶ OFFSIDE REPLAY — the line tells the story', VIEW.width / 2, 92, 20, '#ffd166', 'center', 900);
+  }
   if (M.phase === 'halftime') drawHalfTimePanel(ctx, M);
   if (M.phase === 'fulltime') drawFullTimePanel(ctx, G, M);
   if (M.paused) drawPausePanel(ctx, G, M);
 }
 
+// VAR-style review: a broadcast graphic while the lines are drawn.
+function drawVarOverlay(ctx, M, time) {
+  const cx = VIEW.width / 2;
+  panel(ctx, cx - 330, 120, 660, 128, 0.94);
+  ctx.strokeStyle = '#ef476f';
+  ctx.lineWidth = 3;
+  roundRect(ctx, cx - 330, 120, 660, 128, 18);
+  ctx.stroke();
+  const blink = Math.sin(time * 6) > -0.2;
+  ctx.fillStyle = blink ? '#ef476f' : 'rgba(239,71,111,0.35)';
+  ctx.beginPath();
+  ctx.arc(cx - 272, 158, 11, 0, Math.PI * 2);
+  ctx.fill();
+  text(ctx, 'VAR CHECK', cx + 18, 172, 44, '#ffffff', 'center', 900);
+  text(ctx, 'Checking possible offside — lines being drawn…', cx, 206, 18, '#ffd166', 'center', 800);
+  text(ctx, `${M.teamDefs[M.varCheck.team].name} goal under review · ${M.varCheck.scorerName}`,
+    cx, 232, 15, '#cfe3d4', 'center', 700);
+}
+
 function drawScoreboard(ctx, G, M) {
-  ctx.fillStyle = 'rgba(6,18,28,0.94)';
+  ctx.fillStyle = 'rgba(6,18,28,0.96)';
   ctx.fillRect(0, 0, VIEW.width, SCREEN.hudHeight);
   ctx.fillStyle = '#1d9e57';
   ctx.fillRect(0, SCREEN.hudHeight - 3, VIEW.width, 3);
   const [home, away] = M.teamDefs;
-  // Kit chips and score.
-  let x = 18;
+  // Broadcast score bug: kit chip, short name, big score pill per side.
+  let x = 16;
   for (const [index, def] of [home, away].entries()) {
     ctx.fillStyle = def.kit;
-    roundRect(ctx, x, 13, 30, 30, 6);
+    roundRect(ctx, x, 11, 34, 34, 7);
     ctx.fill();
     ctx.fillStyle = def.trim;
-    ctx.fillRect(x, 25, 30, 5);
-    text(ctx, def.short, x + 38, 37, 25, '#ffffff', 'left', 900);
-    text(ctx, String(M.score[index]), x + 96, 38, 30, '#ffd166', 'center', 900);
-    x += 128;
+    ctx.fillRect(x, 25, 34, 6);
+    ctx.strokeStyle = 'rgba(255,255,255,0.5)';
+    ctx.lineWidth = 1.2;
+    roundRect(ctx, x, 11, 34, 34, 7);
+    ctx.stroke();
+    text(ctx, def.short, x + 43, 38, 27, '#ffffff', 'left', 900);
+    roundRect(ctx, x + 104, 8, 44, 40, 9);
+    ctx.fillStyle = '#ffd166';
+    ctx.fill();
+    text(ctx, String(M.score[index]), x + 126, 39, 30, '#14202a', 'center', 900);
+    x += 160;
     if (index === 0) {
-      text(ctx, '—', x - 8, 36, 22, '#9fb4c4', 'center', 800);
-      x += 14;
+      text(ctx, '–', x - 4, 37, 24, '#9fb4c4', 'center', 900);
+      x += 16;
     }
   }
-  // Clock.
-  roundRect(ctx, 306, 9, 118, 38, 9);
+  // Clock pill.
+  roundRect(ctx, x + 6, 8, 112, 40, 9);
   ctx.fillStyle = '#0d2c1c';
   ctx.fill();
-  ctx.strokeStyle = 'rgba(255,209,102,0.6)';
+  ctx.strokeStyle = 'rgba(255,209,102,0.65)';
+  ctx.lineWidth = 1.6;
+  roundRect(ctx, x + 6, 8, 112, 40, 9);
   ctx.stroke();
-  text(ctx, clockText(M), 365, 37, 26, '#ffd166', 'center', 900);
-  text(ctx, M.phase === 'fulltime' ? 'FULL TIME' : M.half === 1 ? '1ST HALF' : '2ND HALF',
-    436, 36, 15, '#cfe3d4', 'left', 800);
+  text(ctx, clockText(M), x + 62, 38, 27, '#ffd166', 'center', 900);
+  text(ctx, M.phase === 'fulltime' ? 'FULL TIME' : M.phase === 'var' ? 'VAR CHECK'
+    : M.half === 1 ? '1ST HALF' : '2ND HALF',
+  x + 130, 37, 15, M.phase === 'var' ? '#ef476f' : '#cfe3d4', 'left', 900);
   // Context and conditions.
-  text(ctx, M.contextLabel, VIEW.width / 2 + 90, 36, 17, '#e8f2f8', 'center', 800);
+  text(ctx, M.contextLabel, VIEW.width / 2 + 150, 37, 17.5, '#e8f2f8', 'center', 800);
   text(ctx, `${M.weather.label} · ${M.difficulty.label}${isMuted() ? ' · MUTED (M)' : ''}`,
-    VIEW.width - 18, 36, 15, '#9fb4c4', 'right', 700);
+    VIEW.width - 18, 37, 15, '#9fb4c4', 'right', 700);
   // Momentum bar: which side is on top right now.
   const mw = 300;
   const mx = VIEW.width / 2 - mw / 2;
@@ -160,13 +203,14 @@ function drawTicker(ctx, M) {
   roundRect(ctx, 16, top + 12, 62, 24, 6);
   ctx.fill();
   text(ctx, '● LIVE', 47, top + 29, 14, '#ffffff', 'center', 900);
+  const clip = (value, max) => (value.length > max ? `${value.slice(0, max - 1)}…` : value);
   const latest = M.commentary[0];
   if (latest) {
-    text(ctx, `${latest.minute}'  ${latest.text}`, 92, top + 31, 19, '#ffffff', 'left', 700);
+    text(ctx, clip(`${latest.minute}'  ${latest.text}`, 118), 92, top + 31, 19, '#ffffff', 'left', 700);
   }
   const previous = M.commentary[1];
   if (previous) {
-    text(ctx, `${previous.minute}'  ${previous.text}`, 92, top + 57, 15, 'rgba(200,216,228,0.65)', 'left', 600);
+    text(ctx, clip(`${previous.minute}'  ${previous.text}`, 52), 92, top + 57, 15, 'rgba(200,216,228,0.65)', 'left', 600);
   }
   if (!M.demoMode) {
     text(ctx, 'WASD move · Shift sprint · J pass · L through · hold K shoot · U skill · Space tackle · B sub · T tactics · P pause',
@@ -260,7 +304,9 @@ function drawBanner(ctx, M) {
   const titleSize = banner.title.length > 14 ? 54 : 76;
   ctx.font = `900 ${titleSize}px ${FONT}`;
   const titleW = ctx.measureText(banner.title).width;
-  const w = Math.max(titleW + 90, 430);
+  ctx.font = `800 21px ${FONT}`;
+  const subtitleW = banner.subtitle ? ctx.measureText(banner.subtitle).width : 0;
+  const w = Math.max(titleW + 90, subtitleW + 70, 430);
   roundRect(ctx, -w / 2, -62, w, 124, 20);
   ctx.fillStyle = 'rgba(6,24,16,0.82)';
   ctx.fill();
@@ -327,47 +373,203 @@ function drawHalfTimePanel(ctx, M) {
 }
 
 function drawFullTimePanel(ctx, G, M) {
-  panel(ctx, 120, 84, 1040, 548, 0.97);
+  panel(ctx, 96, 76, 1088, 556, 0.97);
   const winner = M.score[0] === M.score[1] ? null : M.score[0] > M.score[1] ? 0 : 1;
-  text(ctx, 'FULL TIME', VIEW.width / 2, 132, 40, '#ffffff', 'center', 900);
+  text(ctx, 'FULL TIME', VIEW.width / 2, 120, 38, '#ffffff', 'center', 900);
   text(ctx, `${M.teamDefs[0].name}  ${M.score[0]} — ${M.score[1]}  ${M.teamDefs[1].name}`,
-    VIEW.width / 2, 168, 26, '#ffd166', 'center', 900);
+    VIEW.width / 2, 154, 27, '#ffd166', 'center', 900);
   const motm = manOfTheMatch(M);
   text(ctx, `${winner === null ? 'Honours even' : `${M.teamDefs[winner].name} take the spoils`} at ${M.stadium}` +
-    (motm ? ` · ★ Man of the match: ${motm.fullName} (${motm.rating.toFixed(1)})` : ''),
-    VIEW.width / 2, 194, 16, '#cfe3d4', 'center', 700);
+    (motm ? ` · ★ Man of the match: ${motm.fullName} (${motm.rating.toFixed(1)})` : '') +
+    (M.varChecks ? ` · VAR checks: ${M.varChecks}` : ''),
+  VIEW.width / 2, 180, 15.5, '#cfe3d4', 'center', 700);
   if (M.scorers.length) {
     const lines = [0, 1].map((team) => {
       const goals = M.scorers.filter((sc) => sc.team === team).map((sc) => `${sc.name} ${sc.minute}'`).join(' · ');
       return goals ? `${M.teamDefs[team].short}: ${goals}` : '';
     }).filter(Boolean);
-    lines.forEach((lineText, i) => {
-      text(ctx, lineText, VIEW.width / 2, 218 + i * 19, 14.5, '#e8f2f8', 'center', 700);
-    });
+    text(ctx, lines.join('   ·   '), VIEW.width / 2, 204, 14.5, '#e8f2f8', 'center', 700);
   }
-  // Stats left, highlight reel right.
-  drawStatsTable(ctx, M, 400, 272, 23);
-  text(ctx, 'HIGHLIGHT REEL', 920, 272, 16, '#ffd166', 'center', 900);
-  const highlights = M.highlights.slice(-11);
-  if (!highlights.length) {
-    text(ctx, 'A quiet one — no highlights recorded.', 920, 306, 14, '#9fb4c4', 'center', 600);
-  }
-  highlights.forEach((h, i) => {
-    const y = 300 + i * 24;
-    ctx.fillStyle = M.teamDefs[h.team].kit;
-    roundRect(ctx, 742, y - 13, 14, 14, 3);
-    ctx.fill();
-    text(ctx, `${h.minute}'  ${h.text}`, 764, y, 13.5, '#e8f2f8', 'left', 600);
+  // Stats table left; the stats centre (tabs) right.
+  drawStatsTable(ctx, M, 386, 244, 23.5);
+  const tabs = [
+    ['shotmap', '🎯 Shot Map'],
+    ['heatmap', '🔥 Heatmap'],
+    ['momentum', '📈 Momentum'],
+    ['highlights', '🎬 Highlights'],
+  ];
+  tabs.forEach(([id, label], i) => {
+    addButton(G, 690 + i * 118, 222, 112, 36, label, `statsTab:${id}`,
+      { small: true, primary: G.statsTab === id });
   });
+  if (G.statsTab === 'heatmap') drawHeatmap(ctx, M, 690, 266, 472, 238);
+  else if (G.statsTab === 'momentum') drawMomentumGraph(ctx, M, 690, 266, 472, 238);
+  else if (G.statsTab === 'highlights') drawHighlights(ctx, M, 690, 266, 472, 238);
+  else drawShotMap(ctx, M, 690, 266, 472, 238);
   const continueLabel = M.mode === 'cup' ? 'Back to the Bracket'
+    : M.mode === 'continental' || M.mode === 'world' ? 'Back to the Tournament'
     : M.mode === 'league' ? 'Back to the Table'
     : M.mode === 'career' ? 'Back to the Office'
     : M.mode === 'scenarios' ? 'Back to Scenarios' : 'Play Again';
-  addButton(G, 250, 566, 240, 48, continueLabel, 'matchContinue', { primary: true });
+  addButton(G, 226, 566, 252, 48, continueLabel, 'matchContinue', { primary: true });
   if (M.goalClips.length) {
-    addButton(G, 510, 566, 240, 48, `▶ Watch Goal Replay (${M.goalClips.length})`, 'watchReplay');
+    addButton(G, 498, 566, 272, 48, `▶ Watch Goal Replay (${M.goalClips.length})`, 'watchReplay');
   }
-  addButton(G, 770, 566, 240, 48, 'Main Menu', 'mainMenu');
+  addButton(G, 790, 566, 252, 48, 'Main Menu', 'mainMenu');
+}
+
+// A miniature pitch outline for the stats-centre graphics.
+function miniPitch(ctx, x, y, w, h) {
+  ctx.fillStyle = '#175c2e';
+  roundRect(ctx, x, y, w, h, 10);
+  ctx.fill();
+  for (let i = 0; i < 8; i++) {
+    if (i % 2 === 0) continue;
+    ctx.fillStyle = 'rgba(255,255,255,0.045)';
+    ctx.fillRect(x + (w / 8) * i, y, w / 8, h);
+  }
+  ctx.strokeStyle = 'rgba(255,255,255,0.75)';
+  ctx.lineWidth = 1.6;
+  ctx.strokeRect(x + 8, y + 8, w - 16, h - 16);
+  ctx.beginPath();
+  ctx.moveTo(x + w / 2, y + 8);
+  ctx.lineTo(x + w / 2, y + h - 8);
+  ctx.stroke();
+  ctx.beginPath();
+  ctx.ellipse(x + w / 2, y + h / 2, w * 0.075, h * 0.16, 0, 0, Math.PI * 2);
+  ctx.stroke();
+  for (const side of [0, 1]) {
+    const gx = side === 0 ? x + 8 : x + w - 8 - w * 0.13;
+    ctx.strokeRect(gx, y + h * 0.24, w * 0.13, h * 0.52);
+    const sx6 = side === 0 ? x + 8 : x + w - 8 - w * 0.045;
+    ctx.strokeRect(sx6, y + h * 0.38, w * 0.045, h * 0.24);
+  }
+}
+
+// Shot map: every attempt plotted where it was struck, sized by xG,
+// starred when it went in. Your shots attack right, theirs attack left —
+// both shown on the pitch as it was.
+function drawShotMap(ctx, M, x, y, w, h) {
+  miniPitch(ctx, x, y, w, h);
+  const px = (wx) => x + ((wx + PITCH.halfLength) / (PITCH.halfLength * 2)) * w;
+  const py = (wy) => y + ((wy + PITCH.halfWidth) / (PITCH.halfWidth * 2)) * h;
+  for (const shot of M.shotMap) {
+    const r = 4 + shot.xg * 15;
+    ctx.fillStyle = shot.outcome === 'goal'
+      ? '#ffd166'
+      : shot.team === 0 ? 'rgba(255,255,255,0.9)' : 'rgba(239,71,111,0.9)';
+    ctx.strokeStyle = 'rgba(6,18,28,0.8)';
+    ctx.lineWidth = 1.4;
+    ctx.beginPath();
+    ctx.arc(px(shot.x), py(shot.y), r, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.stroke();
+    if (shot.outcome === 'goal') {
+      text(ctx, '★', px(shot.x), py(shot.y) + r * 0.45, r * 1.25, '#14202a', 'center', 900);
+    } else if (shot.outcome === 'post') {
+      text(ctx, '✕', px(shot.x), py(shot.y) + 4, 11, '#14202a', 'center', 900);
+    }
+  }
+  text(ctx, `${M.teamDefs[0].short} xG ${M.stats.xg[0].toFixed(2)} · ${M.stats.shots[0]} shots`,
+    x + 12, y + h + 24, 14, '#ffffff', 'left', 800);
+  text(ctx, `${M.teamDefs[1].short} xG ${M.stats.xg[1].toFixed(2)} · ${M.stats.shots[1]} shots`,
+    x + w - 12, y + h + 24, 14, '#f49cbb', 'right', 800);
+  text(ctx, '★ goal · circle size = xG · ✕ woodwork', x + w / 2, y + h + 46, 12.5, '#9fb4c4', 'center', 700);
+}
+
+// Possession heatmap: where each team lived on the ball, hot cells bright.
+function drawHeatmap(ctx, M, x, y, w, h) {
+  miniPitch(ctx, x, y, w, h);
+  const cellW = w / HEAT_COLS;
+  const cellH = h / HEAT_ROWS;
+  const maxCell = Math.max(1, ...M.heat.flatMap((grid) => grid.flat()));
+  for (let team = 0; team < 2; team++) {
+    for (let row = 0; row < HEAT_ROWS; row++) {
+      for (let col = 0; col < HEAT_COLS; col++) {
+        const value = M.heat[team][row][col];
+        if (!value) continue;
+        const heat = value / maxCell;
+        ctx.fillStyle = team === 0
+          ? `rgba(255,209,102,${0.14 + heat * 0.62})`
+          : `rgba(76,201,240,${0.14 + heat * 0.62})`;
+        roundRect(ctx, x + col * cellW + 1.5, y + row * cellH + 1.5, cellW - 3, cellH - 3, 5);
+        ctx.fill();
+      }
+    }
+  }
+  ctx.strokeStyle = 'rgba(255,255,255,0.35)';
+  ctx.lineWidth = 1.2;
+  ctx.strokeRect(x + 8, y + 8, w - 16, h - 16);
+  text(ctx, `■ ${M.teamDefs[0].short} possession zones`, x + 12, y + h + 24, 14, '#ffd166', 'left', 800);
+  text(ctx, `■ ${M.teamDefs[1].short} possession zones`, x + w - 12, y + h + 24, 14, '#4cc9f0', 'right', 800);
+}
+
+// Momentum graph: who was on top, minute by minute, goals marked.
+function drawMomentumGraph(ctx, M, x, y, w, h) {
+  ctx.fillStyle = 'rgba(10,26,40,0.9)';
+  roundRect(ctx, x, y, w, h, 10);
+  ctx.fill();
+  ctx.strokeStyle = 'rgba(255,255,255,0.25)';
+  ctx.lineWidth = 1.4;
+  roundRect(ctx, x, y, w, h, 10);
+  ctx.stroke();
+  const midY = y + h / 2;
+  ctx.strokeStyle = 'rgba(255,255,255,0.4)';
+  ctx.beginPath();
+  ctx.moveTo(x + 10, midY);
+  ctx.lineTo(x + w - 10, midY);
+  ctx.stroke();
+  text(ctx, M.teamDefs[0].short, x + 16, y + 26, 15, readableKit(M.teamDefs[0]), 'left', 900);
+  text(ctx, M.teamDefs[1].short, x + 16, y + h - 14, 15, readableKit(M.teamDefs[1]), 'left', 900);
+  const points = M.momentumHistory.length
+    ? M.momentumHistory
+    : [{ minute: 1, value: 0 }, { minute: 90, value: M.momentum }];
+  const px = (minute) => x + 14 + ((minute - 1) / 89) * (w - 28);
+  const py = (value) => midY - value * (h / 2 - 34);
+  ctx.beginPath();
+  points.forEach((point, i) => {
+    if (i === 0) ctx.moveTo(px(point.minute), py(point.value));
+    else ctx.lineTo(px(point.minute), py(point.value));
+  });
+  ctx.strokeStyle = '#ffd166';
+  ctx.lineWidth = 3;
+  ctx.stroke();
+  ctx.lineTo(px(points[points.length - 1].minute), midY);
+  ctx.lineTo(px(points[0].minute), midY);
+  ctx.closePath();
+  ctx.fillStyle = 'rgba(255,209,102,0.16)';
+  ctx.fill();
+  for (const scorer of M.scorers) {
+    const gx = px(scorer.minute);
+    ctx.strokeStyle = scorer.team === 0 ? '#06d6a0' : '#ef476f';
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.moveTo(gx, y + 16);
+    ctx.lineTo(gx, y + h - 16);
+    ctx.stroke();
+    text(ctx, `⚽ ${scorer.name} ${scorer.minute}'`, gx + 4, scorer.team === 0 ? y + 30 : y + h - 22,
+      12, scorer.team === 0 ? '#06d6a0' : '#f49cbb', 'left', 800);
+  }
+  for (const minute of [1, 15, 30, 45, 60, 75, 90]) {
+    text(ctx, `${minute}'`, px(minute), y + h + 24, 12, '#9fb4c4', 'center', 700);
+  }
+  text(ctx, 'Momentum by minute — goals marked', x + w / 2, y + h + 24, 12.5, '#9fb4c4', 'center', 700);
+}
+
+function drawHighlights(ctx, M, x, y, w, h) {
+  const highlights = M.highlights.slice(-10);
+  if (!highlights.length) {
+    text(ctx, 'A quiet one — no highlights recorded.', x + w / 2, y + 40, 15, '#9fb4c4', 'center', 600);
+    return;
+  }
+  highlights.forEach((highlight, i) => {
+    const rowY = y + 26 + i * 25;
+    ctx.fillStyle = M.teamDefs[highlight.team].kit;
+    roundRect(ctx, x + 8, rowY - 14, 15, 15, 4);
+    ctx.fill();
+    text(ctx, `${highlight.minute}'  ${highlight.text}`, x + 34, rowY, 14.5, '#e8f2f8', 'left', 650);
+  });
+  void h;
 }
 
 function drawPausePanel(ctx, G, M) {
@@ -394,23 +596,25 @@ export function drawTitleScreen(ctx, G, time) {
   drawCrest(ctx, cx, 86, 42);
   text(ctx, 'VERDANT CUP', cx, 186, 64, '#ffffff', 'center', 900);
   text(ctx, 'S O C C E R', cx, 224, 30, '#ffd166', 'center', 900);
-  text(ctx, '16 clubs · 288 named players · 6 modes · 8 formations · 16 stadiums · 8 weathers · 5 difficulties',
-    cx, 252, 17, '#d7e8dc', 'center', 800);
-  text(ctx, '11 v 11 arcade football with a full manager career: transfers, injuries, tactics and goal replays',
-    cx, 276, 15.5, 'rgba(215,232,220,0.85)', 'center', 600);
+  text(ctx, '32 clubs · 576 named players · 8 modes · 2 divisions · 32 stadiums · 8 formations',
+    cx, 250, 18, '#d7e8dc', 'center', 800);
+  text(ctx, '11 v 11 arcade football: 5-season manager career, academy, scouting, VAR checks, stats centre',
+    cx, 274, 15.5, 'rgba(215,232,220,0.85)', 'center', 600);
 
   const modes = [
     ['▶  Friendly Match', 'menuFriendly', true],
+    ['💼  Manager Career — 5 seasons', 'menuCareer', false],
     ['🏆  Verdant Cup — 16-club knockout', 'menuCup', false],
+    ['🌍  World Tournament — all 32 clubs', 'menuWorld', false],
+    ['⭐  Continental Cup — groups + knockouts', 'menuContinental', false],
     ['📋  League Season — 15 rounds', 'menuLeague', false],
-    ['💼  Manager Career — 30 rounds', 'menuCareer', false],
     ['🥅  Penalty Shootout', 'menuShootout', false],
     ['🔥  Comeback Scenarios — 6 nights', 'menuScenarios', false],
   ];
   modes.forEach(([label, action, primary], i) => {
     const col = i % 2;
     const row = Math.floor(i / 2);
-    addButton(G, cx - 452 + col * 464, 296 + row * 58, 440, 48, label, action, { primary });
+    addButton(G, cx - 452 + col * 464, 290 + row * 52, 440, 44, label, action, { primary });
   });
 
   const settings = [
@@ -420,12 +624,12 @@ export function drawTitleScreen(ctx, G, time) {
     ['?  How to Play', 'menuHelp'],
   ];
   settings.forEach(([label, action], i) => {
-    addButton(G, cx - 452 + i * 232, 482, 216, 42, label, action, { small: true });
+    addButton(G, cx - 452 + i * 232, 502, 216, 42, label, action, { small: true });
   });
   text(ctx, 'Keyboard + mouse · WASD move · J pass · L through ball · hold K shoot · U skill move · B substitute · T tactics · P pause · M mute',
-    cx, 560, 14.5, 'rgba(230,242,235,0.9)', 'center', 700);
+    cx, 574, 14.5, 'rgba(230,242,235,0.9)', 'center', 700);
   text(ctx, 'An original game: invented clubs, kits, players, stadiums and chants. The demo match behind this menu is AI v AI.',
-    cx, 586, 13.5, 'rgba(200,216,228,0.75)', 'center', 600);
+    cx, 598, 13.5, 'rgba(200,216,228,0.75)', 'center', 600);
   void time;
 }
 
@@ -516,92 +720,106 @@ function drawShirt(ctx, team, x, y, scale) {
 }
 
 export function drawTeamSelect(ctx, G) {
-  ctx.fillStyle = 'rgba(4,16,24,0.94)';
+  ctx.fillStyle = 'rgba(4,16,24,0.95)';
   ctx.fillRect(0, 0, VIEW.width, VIEW.height);
   const cx = VIEW.width / 2;
   const headings = {
     cup: 'VERDANT CUP — CHOOSE YOUR CLUB',
+    continental: 'CONTINENTAL CUP — CHOOSE YOUR CLUB',
+    world: 'WORLD TOURNAMENT — CHOOSE YOUR CLUB',
     league: 'LEAGUE SEASON — CHOOSE YOUR CLUB',
     career: 'MANAGER CAREER — CHOOSE YOUR CLUB',
     shootout: 'PENALTY SHOOTOUT — CHOOSE YOUR CLUB',
     friendly: 'FRIENDLY — CHOOSE YOUR CLUB',
   };
-  text(ctx, headings[G.mode] || headings.friendly, cx, 48, 34, '#ffffff', 'center', 900);
-  text(ctx, 'Sixteen invented clubs, 288 named players, sixteen stadiums. Click a club to take charge.',
-    cx, 76, 15.5, '#cfe3d4', 'center', 700);
+  text(ctx, headings[G.mode] || headings.friendly, cx, 42, 32, '#ffffff', 'center', 900);
+  text(ctx, '32 invented clubs · 576 named players · 32 stadiums · two divisions, three up and three down',
+    cx, 68, 15.5, '#cfe3d4', 'center', 700);
 
+  // Two division bands of sixteen: 8 across, 2 down each.
   const cardW = 150;
-  const cardH = 158;
+  const cardH = 104;
   const startX = cx - (cardW * 8 + 10 * 7) / 2;
-  TEAMS.forEach((team, index) => {
-    const col = index % 8;
-    const row = Math.floor(index / 8);
-    const x = startX + col * (cardW + 10);
-    const y = 92 + row * (cardH + 12);
-    const selected = index === G.userTeamIndex;
-    const isOpponent = (G.mode === 'friendly' || G.mode === 'shootout') && index === G.opponentIndex;
-    panel(ctx, x, y, cardW, cardH, selected ? 0.97 : 0.88);
-    if (selected || isOpponent) {
-      ctx.strokeStyle = selected ? '#ffd166' : '#ef476f';
-      ctx.lineWidth = 3.2;
-      roundRect(ctx, x, y, cardW, cardH, 18);
-      ctx.stroke();
-    }
-    drawShirt(ctx, team, x + cardW / 2, y + 42, 0.92);
-    text(ctx, team.name, x + cardW / 2, y + 92, 14.5, '#ffffff', 'center', 900);
-    text(ctx, `${team.formation} · OVR ${teamOverall(team)}`, x + cardW / 2, y + 112, 12.5, '#ffd166', 'center', 800);
-    text(ctx, team.stadium, x + cardW / 2, y + 130, 11, '#b9cdd9', 'center', 600);
-    text(ctx, `Budget ${team.budget}m · est. ${team.founded}`, x + cardW / 2, y + 146, 11, '#8fa8ba', 'center', 600);
-    if (selected) text(ctx, '★ YOUR CLUB', x + cardW / 2, y + 18, 11.5, '#ffd166', 'center', 900);
-    if (isOpponent) text(ctx, 'OPPONENTS', x + cardW / 2, y + 18, 11.5, '#ef476f', 'center', 900);
-    addButton(G, x, y, cardW, cardH, '', `pickTeam:${index}`, { invisible: true });
-  });
+  const bandY = [96, 96 + 2 * (cardH + 8) + 30];
+  for (const division of [1, 2]) {
+    const y0 = bandY[division - 1];
+    text(ctx, division === 1 ? 'DIVISION ONE' : 'DIVISION TWO — promotion chasers',
+      startX, y0 - 8, 13, division === 1 ? '#ffd166' : '#4cc9f0', 'left', 900);
+    TEAMS.forEach((team, index) => {
+      if (team.division !== division) return;
+      const slot = TEAMS.slice(0, index).filter((t) => t.division === division).length;
+      const col = slot % 8;
+      const row = Math.floor(slot / 8);
+      const x = startX + col * (cardW + 10);
+      const y = y0 + row * (cardH + 8);
+      const selected = index === G.userTeamIndex;
+      const isOpponent = (G.mode === 'friendly' || G.mode === 'shootout') && index === G.opponentIndex;
+      panel(ctx, x, y, cardW, cardH, selected ? 0.97 : 0.88);
+      if (selected || isOpponent) {
+        ctx.strokeStyle = selected ? '#ffd166' : '#ef476f';
+        ctx.lineWidth = 3.2;
+        roundRect(ctx, x, y, cardW, cardH, 16);
+        ctx.stroke();
+      }
+      drawShirt(ctx, team, x + 30, y + 34, 0.72);
+      text(ctx, `OVR ${teamOverall(team)}`, x + cardW - 10, y + 24, 14, '#ffd166', 'right', 900);
+      text(ctx, team.formation, x + cardW - 10, y + 44, 12, '#9fb4c4', 'right', 700);
+      text(ctx, team.name, x + cardW / 2, y + 70, 13.5, '#ffffff', 'center', 900);
+      text(ctx, team.stadium, x + cardW / 2, y + 86, 10.5, '#b9cdd9', 'center', 600);
+      if (selected) text(ctx, '★ YOUR CLUB', x + cardW / 2, y + 99, 10.5, '#ffd166', 'center', 900);
+      if (isOpponent) text(ctx, 'OPPONENTS', x + cardW / 2, y + 99, 10.5, '#ef476f', 'center', 900);
+      addButton(G, x, y, cardW, cardH, '', `pickTeam:${index}`, { invisible: true });
+    });
+  }
 
   // Selected club detail strip: ratings, star player, motto.
   const team = TEAMS[G.userTeamIndex];
   const star = starPlayer(G.userTeamIndex);
-  const stripY = 92 + 2 * (cardH + 12) + 6;
-  panel(ctx, startX, stripY, cardW * 8 + 70, 74, 0.94);
-  text(ctx, `${team.name} — “${team.motto}” · ${team.stadium} (${team.capacity.toLocaleString('en-GB')}) · style: ${team.style}`,
-    startX + 22, stripY + 28, 16, '#ffffff', 'left', 900);
-  text(ctx, `★ Star: ${star.fullName} (${star.role}, ${star.overall}) · PAC ${star.attributes.pace} SHO ${star.attributes.shooting} PAS ${star.attributes.passing} DEF ${star.attributes.defense} STA ${star.attributes.stamina}`,
-    startX + 22, stripY + 54, 14.5, '#ffd166', 'left', 700);
+  const stripY = bandY[1] + 2 * (cardH + 8) + 4;
+  panel(ctx, startX, stripY, cardW * 8 + 70, 62, 0.94);
+  text(ctx, `${team.name} (${DIVISION_NAMES[team.division]}) — “${team.motto}” · ${team.stadium} · budget ${team.budget}m`,
+    startX + 22, stripY + 25, 15.5, '#ffffff', 'left', 900);
+  text(ctx, `★ Star: ${star.fullName} (${star.role}, ${star.overall}) · PAC ${star.attributes.pace} SHO ${star.attributes.shooting} PAS ${star.attributes.passing} DEF ${star.attributes.defense} STA ${star.attributes.stamina} · potential ${star.potential}`,
+    startX + 22, stripY + 48, 14, '#ffd166', 'left', 700);
   const ratings = [
     ['PAC', team.ratings.pace], ['SHO', team.ratings.shoot], ['PAS', team.ratings.pass],
     ['DEF', team.ratings.defend], ['GK', team.ratings.keeper],
   ];
   ratings.forEach(([label, value], i) => {
-    const rx = startX + 760 + i * 96;
-    text(ctx, label, rx, stripY + 28, 12, '#9fb4c4', 'left', 800);
-    text(ctx, String(value), rx + 36, stripY + 28, 15, '#ffffff', 'left', 900);
-    roundRect(ctx, rx, stripY + 38, 78, 8, 4);
+    const rx = startX + 806 + i * 92;
+    text(ctx, label, rx, stripY + 25, 12, '#9fb4c4', 'left', 800);
+    text(ctx, String(value), rx + 36, stripY + 25, 15, '#ffffff', 'left', 900);
+    roundRect(ctx, rx, stripY + 36, 72, 8, 4);
     ctx.fillStyle = 'rgba(255,255,255,0.14)';
     ctx.fill();
-    roundRect(ctx, rx, stripY + 38, 78 * clamp((value - 55) / 45, 0, 1), 8, 4);
+    roundRect(ctx, rx, stripY + 36, 72 * clamp((value - 55) / 45, 0, 1), 8, 4);
     ctx.fillStyle = value >= 85 ? '#06d6a0' : value >= 80 ? '#ffd166' : '#f49cbb';
     ctx.fill();
   });
 
-  const bottomY = stripY + 88;
+  const bottomY = stripY + 74;
   if (G.mode === 'friendly' || G.mode === 'shootout') {
-    addButton(G, cx - 560, bottomY, 330, 50, `Opponents: ${TEAMS[G.opponentIndex].name} ⟳`, 'cycleOpponent');
-    addButton(G, cx - 215, bottomY, 330, 50, G.mode === 'shootout' ? '🥅  TO THE SPOT' : '⚽  KICK OFF',
+    addButton(G, cx - 560, bottomY, 330, 48, `Opponents: ${TEAMS[G.opponentIndex].name} ⟳`, 'cycleOpponent');
+    addButton(G, cx - 215, bottomY, 330, 48, G.mode === 'shootout' ? '🥅  TO THE SPOT' : '⚽  KICK OFF',
       G.mode === 'shootout' ? 'startShootout' : 'startFriendly', { primary: true });
   } else {
     const startLabels = {
       cup: ['🏆  START THE CUP', 'startCup'],
+      continental: ['⭐  START THE CONTINENTAL CUP', 'startContinental'],
+      world: ['🌍  START THE WORLD TOURNAMENT', 'startWorld'],
       league: ['📋  START THE SEASON', 'startLeague'],
       career: ['💼  SIGN THE CONTRACT', 'startCareer'],
     };
     const [label, action] = startLabels[G.mode] || startLabels.cup;
-    addButton(G, cx - 390, bottomY, 330, 50, label, action, { primary: true });
+    addButton(G, cx - 430, bottomY, 400, 48, label, action, { primary: true });
     if (G.mode === 'career' && G.savedCareer) {
-      addButton(G, cx - 560, bottomY, 160, 50, 'Continue Saved', 'continueCareer');
+      addButton(G, cx - 560, bottomY, 120, 48, 'Continue', 'continueCareer', { small: true });
     }
   }
-  addButton(G, cx + 130, bottomY, 200, 50, '⚙ Tactics', 'openTactics');
-  addButton(G, cx + 345, bottomY, 200, 50, '←  Main Menu', 'mainMenu');
+  addButton(G, cx + 130, bottomY, 200, 48, '⚙ Tactics', 'openTactics');
+  addButton(G, cx + 345, bottomY, 200, 48, '←  Main Menu', 'mainMenu');
 }
+
 
 export function drawCupScreen(ctx, G) {
   ctx.fillStyle = 'rgba(4,16,24,0.95)';
@@ -618,7 +836,7 @@ export function drawCupScreen(ctx, G) {
   } else if (cup.eliminated) {
     text(ctx, `${TEAMS[cup.userTeamIndex].name} are out — the cup rolls on without you.`, cx, 90, 17, '#f49cbb', 'center', 800);
   } else {
-    text(ctx, `Sixteen clubs, four rounds. Your road: ${CUP_ROUND_NAMES[cup.round]} next.`, cx, 90, 17, '#cfe3d4', 'center', 700);
+    text(ctx, `${cup.entrants.length} clubs, ${cup.roundNames.length} rounds. Your road: ${cup.roundNames[cup.round]} next.`, cx, 90, 17, '#cfe3d4', 'center', 700);
   }
 
   const columns = [
@@ -646,7 +864,7 @@ export function drawCupScreen(ctx, G) {
   if (userTie) {
     const opponent = userTie.home === cup.userTeamIndex ? userTie.away : userTie.home;
     addButton(G, cx - 330, 642, 440, 50,
-      `▶  Play ${CUP_ROUND_NAMES[cup.round]} v ${TEAMS[opponent].name}`, 'playCupTie', { primary: true });
+      `▶  Play ${cup.roundNames[cup.round]} v ${TEAMS[opponent].name}`, 'playCupTie', { primary: true });
   } else if (cup.champion === null) {
     addButton(G, cx - 330, 642, 440, 50, '▶  Play Out the Cup', 'finishCup', { primary: true });
   } else {
@@ -655,7 +873,8 @@ export function drawCupScreen(ctx, G) {
   addButton(G, cx + 130, 642, 220, 50, 'Main Menu', 'mainMenu');
 }
 
-function drawTieRow(ctx, tie, x, y, userTeamIndex) {
+function drawTieRow(ctx, tie, x, y, userTeamIndex, width) {
+  const w = width || 248;
   const rows = [
     { index: tie.home, goals: tie.result ? tie.result.homeGoals : null, pens: tie.result && tie.result.pens ? tie.result.pens[0] : null },
     { index: tie.away, goals: tie.result ? tie.result.awayGoals : null, pens: tie.result && tie.result.pens ? tie.result.pens[1] : null },
@@ -669,9 +888,127 @@ function drawTieRow(ctx, tie, x, y, userTeamIndex) {
     const isUser = row.index === userTeamIndex;
     text(ctx, team.name + (isUser ? '  ★' : ''), x + 34, ry, 13.5, isUser ? '#ffd166' : '#ffffff', 'left', isUser ? 900 : 700);
     if (row.goals !== null) {
-      text(ctx, String(row.goals) + (row.pens !== null ? ` (${row.pens}p)` : ''), x + 238, ry, 15, '#ffffff', 'right', 900);
+      text(ctx, String(row.goals) + (row.pens !== null ? ` (${row.pens}p)` : ''), x + w - 10, ry, 15, '#ffffff', 'right', 900);
     }
   });
+}
+
+// Group tournaments: Continental Cup (4 groups) and World Tournament
+// (8 groups). Group stage shows every group table with the top two lit;
+// the knockout stage shows the bracket columns.
+export function drawTournamentScreen(ctx, G) {
+  ctx.fillStyle = 'rgba(4,16,24,0.95)';
+  ctx.fillRect(0, 0, VIEW.width, VIEW.height);
+  const tournament = G.tournament;
+  const cx = VIEW.width / 2;
+  const title = tournament.kind === 'world' ? 'WORLD TOURNAMENT' : 'CONTINENTAL CUP';
+  drawCrest(ctx, 90, 56, 32);
+  text(ctx, title, cx, 54, 36, '#ffffff', 'center', 900);
+  if (tournament.champion !== null) {
+    text(ctx, tournament.champion === tournament.userTeamIndex
+      ? `🏆 ${TEAMS[tournament.champion].name} are champions of the ${tournament.kind === 'world' ? 'world' : 'continent'}!`
+      : `${TEAMS[tournament.champion].name} lift the trophy.`,
+    cx, 86, 19, '#ffd166', 'center', 900);
+  } else if (tournament.stage === 'group') {
+    text(ctx, `${tournament.entrants.length} clubs · ${tournament.groups.length} groups · ` +
+      `group round ${tournament.groupRound + 1} of 3 · top two advance`,
+    cx, 86, 16, '#cfe3d4', 'center', 700);
+  } else if (tournament.eliminated) {
+    text(ctx, `${TEAMS[tournament.userTeamIndex].name} are out — the tournament rolls on.`,
+      cx, 86, 16, '#f49cbb', 'center', 800);
+  } else {
+    text(ctx, `Knockout stage: ${tournament.bracket.roundNames[tournament.bracket.round]} next.`,
+      cx, 86, 16, '#cfe3d4', 'center', 700);
+  }
+
+  if (tournament.stage === 'group') {
+    const cols = tournament.groups.length === 8 ? 4 : 2;
+    const panelW = cols === 4 ? 300 : 560;
+    const panelH = cols === 4 ? 218 : 218;
+    const startX = cx - (cols * panelW + (cols - 1) * 16) / 2;
+    tournament.groups.forEach((group, gi) => {
+      const col = gi % cols;
+      const row = Math.floor(gi / cols);
+      const x = startX + col * (panelW + 16);
+      const y = 104 + row * (panelH + 14);
+      const isUserGroup = gi === tournamentUserGroup(tournament);
+      panel(ctx, x, y, panelW, panelH, isUserGroup ? 0.96 : 0.9);
+      if (isUserGroup) {
+        ctx.strokeStyle = '#ffd166';
+        ctx.lineWidth = 2.6;
+        roundRect(ctx, x, y, panelW, panelH, 18);
+        ctx.stroke();
+      }
+      text(ctx, `GROUP ${String.fromCharCode(65 + gi)}${isUserGroup ? '  ★' : ''}`,
+        x + panelW / 2, y + 28, 15, isUserGroup ? '#ffd166' : '#9fb4c4', 'center', 900);
+      groupTable(tournament, gi).forEach((rowData, i) => {
+        const rowY = y + 62 + i * 34;
+        const isUser = rowData.index === tournament.userTeamIndex;
+        if (i < 2) {
+          ctx.fillStyle = 'rgba(6,214,160,0.13)';
+          roundRect(ctx, x + 8, rowY - 22, panelW - 16, 30, 7);
+          ctx.fill();
+        }
+        text(ctx, String(i + 1), x + 24, rowY, 15, i < 2 ? '#06d6a0' : '#9fb4c4', 'center', 900);
+        ctx.fillStyle = rowData.team.kit;
+        roundRect(ctx, x + 40, rowY - 16, 20, 20, 4);
+        ctx.fill();
+        text(ctx, rowData.team.name + (isUser ? ' ★' : ''), x + 68, rowY, 14.5,
+          isUser ? '#ffd166' : '#ffffff', 'left', isUser ? 900 : 700);
+        text(ctx, `${rowData.played}P  GD ${rowData.goalsFor - rowData.goalsAgainst >= 0 ? '+' : ''}${rowData.goalsFor - rowData.goalsAgainst}`,
+          x + panelW - 74, rowY, 12.5, '#9fb4c4', 'right', 700);
+        text(ctx, String(rowData.points), x + panelW - 24, rowY, 17, '#ffd166', 'center', 900);
+      });
+      const nextFixtures = group.fixtures[Math.min(2, tournament.groupRound)] || [];
+      text(ctx, nextFixtures.map((f) => `${TEAMS[f.home].short} v ${TEAMS[f.away].short}`).join('   ·   '),
+        x + panelW / 2, y + panelH - 14, 12, '#8fa8ba', 'center', 700);
+    });
+  } else if (tournament.bracket) {
+    const bracket = tournament.bracket;
+    const columns = bracket.roundNames.map((name, i) => ({
+      title: name.toUpperCase(),
+      ties: bracket.rounds[i],
+      count: Math.max(1, bracket.rounds[0].length >> i),
+    }));
+    const colW = Math.min(300, (VIEW.width - 80) / columns.length - 14);
+    const startX = cx - (columns.length * colW + (columns.length - 1) * 14) / 2;
+    columns.forEach((column, ci) => {
+      const x = startX + ci * (colW + 14);
+      text(ctx, column.title, x + colW / 2, 122, 14, '#9fb4c4', 'center', 900);
+      const ties = column.ties.length ? column.ties : Array(column.count).fill(null);
+      const spacing = 470 / column.count;
+      ties.forEach((tie, i) => {
+        const y = 136 + i * spacing + (spacing - 52) / 2;
+        panel(ctx, x, y, colW, 52, 0.9);
+        if (!tie) {
+          text(ctx, 'To be decided', x + colW / 2, y + 32, 13.5, '#7d93a5', 'center', 700);
+          return;
+        }
+        drawTieRow(ctx, tie, x, y, tournament.userTeamIndex, colW);
+      });
+    });
+  }
+
+  const fixture = tournamentUserFixture(tournament);
+  const tie = tournamentUserTie(tournament);
+  if (fixture) {
+    const opponent = fixture.home === tournament.userTeamIndex ? fixture.away : fixture.home;
+    addButton(G, cx - 360, 642, 470, 50,
+      `▶  Play Group Round ${tournament.groupRound + 1} v ${TEAMS[opponent].name}`,
+      'playTournamentMatch', { primary: true });
+  } else if (tie) {
+    const opponent = tie.home === tournament.userTeamIndex ? tie.away : tie.home;
+    addButton(G, cx - 360, 642, 470, 50,
+      `▶  Play ${tournament.bracket.roundNames[tournament.bracket.round]} v ${TEAMS[opponent].name}`,
+      'playTournamentMatch', { primary: true });
+  } else if (tournament.champion === null) {
+    addButton(G, cx - 360, 642, 470, 50, '▶  Play Out the Tournament', 'finishTournament', { primary: true });
+  } else {
+    addButton(G, cx - 360, 642, 470, 50,
+      tournament.kind === 'world' ? '🌍  New World Tournament' : '⭐  New Continental Cup',
+      tournament.kind === 'world' ? 'menuWorld' : 'menuContinental', { primary: true });
+  }
+  addButton(G, cx + 140, 642, 220, 50, 'Main Menu', 'mainMenu');
 }
 
 export function drawLeagueScreen(ctx, G) {
@@ -679,14 +1016,14 @@ export function drawLeagueScreen(ctx, G) {
   ctx.fillRect(0, 0, VIEW.width, VIEW.height);
   const league = G.league;
   const cx = VIEW.width / 2;
-  text(ctx, 'VERDANT LEAGUE', cx, 52, 38, '#ffffff', 'center', 900);
+  text(ctx, `VERDANT LEAGUE — ${DIVISION_NAMES[league.division].toUpperCase()}`, cx, 52, 36, '#ffffff', 'center', 900);
   text(ctx, league.finished
     ? 'Season complete — final standings'
-    : `Round ${league.round + 1} of 15 · sixteen clubs · three points for a win`,
+    : `Round ${league.round + 1} of 15 · sixteen clubs · three points for a win · ${league.division === 1 ? 'bottom three relegated' : 'top three promoted'}`,
   cx, 82, 16, '#cfe3d4', 'center', 700);
 
   const table = leagueTable(league);
-  drawTablePanel(ctx, table, league.userTeamIndex, 90, 100, 660);
+  drawTablePanel(ctx, table, league.userTeamIndex, 90, 100, 660, league.division === 1 ? { relegate: 3 } : { promote: 3 });
   drawFixturesPanel(ctx, league.finished ? null : league.fixtures[league.round],
     league.userTeamIndex, 780, 100, 410, league.finished ? table[0] : null);
 
@@ -700,8 +1037,11 @@ export function drawLeagueScreen(ctx, G) {
   addButton(G, cx + 130, 640, 220, 50, 'Main Menu', 'mainMenu');
 }
 
-// Shared 16-row table for league and career screens.
-export function drawTablePanel(ctx, table, userTeamIndex, tableX, tableY, tableW) {
+// Shared 16-row table for league and career screens. `zones` shades the
+// promotion places green and the relegation places red.
+export function drawTablePanel(ctx, table, userTeamIndex, tableX, tableY, tableW, zones) {
+  const promote = zones && zones.promote ? zones.promote : 0;
+  const relegate = zones && zones.relegate ? zones.relegate : 0;
   panel(ctx, tableX, tableY, tableW, 512, 0.92);
   const headers = [['#', 30], ['Club', 78], ['P', tableW - 252], ['W', tableW - 216], ['D', tableW - 184],
     ['L', tableW - 152], ['GD', tableW - 112], ['Form', tableW - 66], ['Pts', tableW - 24]];
@@ -711,13 +1051,18 @@ export function drawTablePanel(ctx, table, userTeamIndex, tableX, tableY, tableW
   table.forEach((row, i) => {
     const y = tableY + 58 + i * 28;
     const isUser = row.index === userTeamIndex;
-    if (isUser || i === 0) {
-      ctx.fillStyle = isUser ? 'rgba(255,209,102,0.16)' : 'rgba(6,214,160,0.12)';
+    if (promote && i < promote) {
+      ctx.fillStyle = 'rgba(6,214,160,0.14)';
       roundRect(ctx, tableX + 8, y - 19, tableW - 16, 25, 7);
       ctx.fill();
     }
-    if (i >= 12) {
-      ctx.fillStyle = 'rgba(239,71,111,0.10)';
+    if (relegate && i >= table.length - relegate) {
+      ctx.fillStyle = 'rgba(239,71,111,0.13)';
+      roundRect(ctx, tableX + 8, y - 19, tableW - 16, 25, 7);
+      ctx.fill();
+    }
+    if (isUser || i === 0) {
+      ctx.fillStyle = isUser ? 'rgba(255,209,102,0.16)' : 'rgba(6,214,160,0.12)';
       roundRect(ctx, tableX + 8, y - 19, tableW - 16, 25, 7);
       ctx.fill();
     }
@@ -795,14 +1140,14 @@ export function drawHelpScreen(ctx, G) {
     text(ctx, label, cx - 380, y, 18, '#ffd166', 'left', 900);
     text(ctx, detail, cx - 170, y, 16.5, '#e8f2f8', 'left', 600);
   });
-  text(ctx, 'Six modes: Friendly, 16-club Cup, League, 30-round Manager Career with transfers,',
+  text(ctx, 'Eight modes: Friendly, Verdant Cup, Continental Cup, 32-club World Tournament,',
     cx, 492, 16, '#cfe3d4', 'center', 700);
-  text(ctx, 'Penalty Shootout and six Comeback Scenarios. 288 named players, 8 formations,',
+  text(ctx, 'League, 5-season Manager Career (2 divisions, academy, scouting, training),',
     cx, 516, 16, '#cfe3d4', 'center', 700);
-  text(ctx, '6 tactical dials, 16 stadiums, 8 weathers, 5 difficulties, xG and goal replays.',
+  text(ctx, 'Penalty Shootout and six Comeback Scenarios. 576 named players, 32 stadiums,',
     cx, 540, 16, '#cfe3d4', 'center', 700);
-  text(ctx, 'The laws are real: offside, fouls, cards, penalties, walls, two halves, sides swap.',
-    cx, 568, 16, '#cfe3d4', 'center', 700);
+  text(ctx, 'VAR checks, offside replays, shot map, heatmap, momentum graph and xG.',
+    cx, 564, 16, '#cfe3d4', 'center', 700);
   addButton(G, cx - 150, 632, 300, 50, '←  Back', 'mainMenu', { primary: true });
 }
 
@@ -813,112 +1158,159 @@ export function drawCareerScreen(ctx, G) {
   ctx.fillRect(0, 0, VIEW.width, VIEW.height);
   const career = G.career;
   const team = TEAMS[career.userTeamIndex];
-  const cx = VIEW.width / 2;
-  drawShirt(ctx, team, 70, 52, 1.1);
-  text(ctx, `${team.name.toUpperCase()} — MANAGER'S OFFICE`, 120, 48, 30, '#ffffff', 'left', 900);
-  text(ctx, career.finished
-    ? `Season ${career.season} complete`
-    : `Season ${career.season} · Round ${career.round + 1} of 30 · Objective: ${career.objective.label}`,
-  120, 76, 15.5, '#cfe3d4', 'left', 700);
+  drawShirt(ctx, team, 66, 46, 1.05);
+  text(ctx, `${team.name.toUpperCase()} — MANAGER'S OFFICE`, 112, 42, 29, '#ffffff', 'left', 900);
+  text(ctx, career.careerOver
+    ? `Five seasons judged · ${DIVISION_NAMES[career.division]}`
+    : career.finished
+      ? `Season ${career.season} of ${CAREER_SEASONS} complete · ${DIVISION_NAMES[career.division]}`
+      : `Season ${career.season} of ${CAREER_SEASONS} · ${DIVISION_NAMES[career.division]} · Round ${career.round + 1} of 30 · Objective: ${career.objective.label}`,
+  112, 68, 15, '#cfe3d4', 'left', 700);
   // Budget and board confidence, top right.
-  text(ctx, `Budget ${career.budget.toFixed(1)}m crowns`, VIEW.width - 40, 44, 19, '#ffd166', 'right', 900);
-  text(ctx, 'Board confidence', VIEW.width - 40, 68, 13, '#9fb4c4', 'right', 700);
-  roundRect(ctx, VIEW.width - 240, 76, 200, 10, 5);
+  text(ctx, `Budget ${career.budget.toFixed(1)}m crowns`, VIEW.width - 36, 40, 19, '#ffd166', 'right', 900);
+  text(ctx, `Board confidence ${Math.round(career.boardConfidence)}`, VIEW.width - 36, 62, 13, '#9fb4c4', 'right', 700);
+  roundRect(ctx, VIEW.width - 236, 70, 200, 10, 5);
   ctx.fillStyle = 'rgba(255,255,255,0.15)';
   ctx.fill();
-  roundRect(ctx, VIEW.width - 240, 76, 200 * clamp(career.boardConfidence / 100, 0, 1), 10, 5);
+  roundRect(ctx, VIEW.width - 236, 70, 200 * clamp(career.boardConfidence / 100, 0, 1), 10, 5);
   ctx.fillStyle = career.boardConfidence > 60 ? '#06d6a0' : career.boardConfidence > 35 ? '#ffd166' : '#ef476f';
   ctx.fill();
 
   const table = careerTable(career);
-  drawTablePanel(ctx, table, career.userTeamIndex, 36, 100, 560);
+  drawTablePanel(ctx, table, career.userTeamIndex, 36, 92, 548,
+    career.division === 1 ? { relegate: 3 } : { promote: 3 });
 
-  // Right column: next fixture, golden boot, squad status, news, finances.
-  const rx = 620;
-  const rw = 624;
-  panel(ctx, rx, 100, rw, 512, 0.92);
+  // Right column: next fixture, golden boot, squad status, club pulse, news.
+  const rx = 608;
+  const rw = 636;
+  panel(ctx, rx, 92, rw, 500, 0.92);
   const fixture = careerUserFixture(career);
   if (career.finished) {
-    text(ctx, 'SEASON VERDICT', rx + rw / 2, 136, 17, '#ffd166', 'center', 900);
-    wrapText(ctx, career.verdict, rx + 28, 168, rw - 56, 16, '#ffffff', 24);
+    text(ctx, career.careerOver ? 'FIVE-SEASON VERDICT' : 'SEASON VERDICT', rx + rw / 2, 126, 17, '#ffd166', 'center', 900);
+    wrapText(ctx, career.verdict, rx + 28, 154, rw - 56, 15.5, '#ffffff', 22, 4);
     const awards = careerAwards(career);
-    let ay = 262;
+    let ay = 248;
     if (awards.goldenBoot) {
       text(ctx, `👟 Golden Boot: ${awards.goldenBoot.name} (${TEAMS[awards.goldenBoot.teamIndex].short}) — ${awards.goldenBoot.goals} goals`,
-        rx + 28, ay, 15.5, '#e8f2f8', 'left', 700);
-      ay += 28;
+        rx + 28, ay, 15, '#e8f2f8', 'left', 700);
+      ay += 26;
     }
     if (awards.clubTopScorer) {
       text(ctx, `⚽ Club top scorer: ${awards.clubTopScorer.fullName} — ${awards.clubTopScorer.goals} goals`,
-        rx + 28, ay, 15.5, '#e8f2f8', 'left', 700);
-      ay += 28;
+        rx + 28, ay, 15, '#e8f2f8', 'left', 700);
+      ay += 26;
     }
     if (awards.playerOfSeason) {
       text(ctx, `★ Player of the season: ${awards.playerOfSeason.fullName} — avg ${(awards.playerOfSeason.ratingTotal / awards.playerOfSeason.apps).toFixed(2)}`,
-        rx + 28, ay, 15.5, '#e8f2f8', 'left', 700);
+        rx + 28, ay, 15, '#e8f2f8', 'left', 700);
+      ay += 26;
+    }
+    if (career.seasonHistory.length) {
+      text(ctx, 'SEASON HISTORY', rx + 28, ay + 8, 13, '#9fb4c4', 'left', 900);
+      career.seasonHistory.forEach((season, i) => {
+        text(ctx, `Season ${season.season}: ${season.position}${ordinalSuffix(season.position)} in ${DIVISION_NAMES[season.division]}` +
+          `${season.promoted ? ' · PROMOTED' : ''}${season.relegated ? ' · RELEGATED' : ''} · prize ${season.prize.toFixed(1)}m`,
+        rx + 28, ay + 32 + i * 21, 13.5, '#d7e4ee', 'left', 650);
+      });
     }
   } else if (fixture) {
     const opponent = fixture.home === career.userTeamIndex ? fixture.away : fixture.home;
     const venue = fixture.home === career.userTeamIndex ? team.stadium : TEAMS[opponent].stadium;
     text(ctx, `NEXT: ${TEAMS[fixture.home].short} v ${TEAMS[fixture.away].short} at ${venue}`,
-      rx + rw / 2, 134, 19, '#ffd166', 'center', 900);
+      rx + rw / 2, 126, 19, '#ffd166', 'center', 900);
     text(ctx, `Tactics: ${tacticsSummary(career.tactics)} · Opponents play ${TEAMS[opponent].formation} (${TEAMS[opponent].style})`,
-      rx + rw / 2, 160, 14, '#cfe3d4', 'center', 700);
+      rx + rw / 2, 150, 13.5, '#cfe3d4', 'center', 700);
     const position = table.findIndex((row) => row.index === career.userTeamIndex) + 1;
-    text(ctx, `You are ${position}${ordinalSuffix(position)} of 16 · Form: ${table[position - 1].form.join(' ') || '—'}`,
-      rx + rw / 2, 184, 14.5, '#e8f2f8', 'center', 700);
+    text(ctx, `You are ${position}${ordinalSuffix(position)} of 16 in ${DIVISION_NAMES[career.division]} · Form: ${table[position - 1].form.join(' ') || '—'}`,
+      rx + rw / 2, 172, 14.5, '#e8f2f8', 'center', 700);
   }
 
-  const scorers = careerTopScorers(career, 5);
-  text(ctx, 'GOLDEN BOOT RACE', rx + 28, 222, 14, '#9fb4c4', 'left', 900);
-  if (!scorers.length) text(ctx, 'No goals yet this season.', rx + 28, 246, 13.5, '#b9cdd9', 'left', 600);
-  scorers.forEach((scorer, i) => {
-    text(ctx, `${i + 1}. ${scorer.name} (${TEAMS[scorer.teamIndex].short})`,
-      rx + 28, 246 + i * 21, 13.5, scorer.teamIndex === career.userTeamIndex ? '#ffd166' : '#e8f2f8', 'left', 700);
-    text(ctx, `${scorer.goals} ⚽`, rx + 330, 246 + i * 21, 13.5, '#ffffff', 'right', 800);
-  });
+  if (!career.finished) {
+    const scorers = careerTopScorers(career, 5);
+    text(ctx, 'GOLDEN BOOT RACE', rx + 28, 206, 13.5, '#9fb4c4', 'left', 900);
+    if (!scorers.length) text(ctx, 'No goals yet this season.', rx + 28, 230, 13.5, '#b9cdd9', 'left', 600);
+    scorers.forEach((scorer, i) => {
+      text(ctx, `${i + 1}. ${scorer.name} (${TEAMS[scorer.teamIndex].short})`,
+        rx + 28, 230 + i * 21, 13.5, scorer.teamIndex === career.userTeamIndex ? '#ffd166' : '#e8f2f8', 'left', 700);
+      text(ctx, `${scorer.goals} ⚽`, rx + 316, 230 + i * 21, 13.5, '#ffffff', 'right', 800);
+    });
 
-  const report = squadAvailabilityReport(career);
-  text(ctx, 'SQUAD STATUS', rx + 370, 222, 14, '#9fb4c4', 'left', 900);
-  text(ctx, `Fit to play: ${report.fit}/${career.squad.length}`, rx + 370, 246, 13.5, '#06d6a0', 'left', 800);
-  report.injured.slice(0, 3).forEach((player, i) => {
-    text(ctx, `🩹 ${player.name} — out ${player.injuryRounds} round(s)`, rx + 370, 269 + i * 21, 13, '#f49cbb', 'left', 600);
-  });
-  report.suspended.slice(0, 2).forEach((player, i) => {
-    text(ctx, `🟥 ${player.name} — banned ${player.suspensionRounds} round(s)`,
-      rx + 370, 269 + (report.injured.slice(0, 3).length + i) * 21, 13, '#ef476f', 'left', 600);
-  });
-  report.oneCardFromBan.slice(0, 2).forEach((player, i) => {
-    text(ctx, `🟨 ${player.name} — one card from a ban`,
-      rx + 370, 269 + (report.injured.slice(0, 3).length + report.suspended.slice(0, 2).length + i) * 21,
-      13, '#ffd166', 'left', 600);
-  });
-  if (!report.injured.length && !report.suspended.length) {
-    text(ctx, 'No injuries or suspensions. Touch wood.', rx + 370, 269, 13, '#b9cdd9', 'left', 600);
+    const report = squadAvailabilityReport(career);
+    text(ctx, 'SQUAD STATUS', rx + 352, 206, 13.5, '#9fb4c4', 'left', 900);
+    text(ctx, `Fit to play: ${report.fit}/${career.squad.length}`, rx + 352, 230, 13.5, '#06d6a0', 'left', 800);
+    let statusY = 253;
+    for (const player of report.injured.slice(0, 3)) {
+      text(ctx, `🩹 ${player.name} — out ${player.injuryRounds} round(s)`, rx + 352, statusY, 13, '#f49cbb', 'left', 600);
+      statusY += 21;
+    }
+    for (const player of report.suspended.slice(0, 2)) {
+      text(ctx, `🟥 ${player.name} — banned ${player.suspensionRounds} round(s)`, rx + 352, statusY, 13, '#ef476f', 'left', 600);
+      statusY += 21;
+    }
+    for (const player of report.oneCardFromBan.slice(0, 2)) {
+      text(ctx, `🟨 ${player.name} — one card from a ban`, rx + 352, statusY, 13, '#ffd166', 'left', 600);
+      statusY += 21;
+    }
+    if (!report.injured.length && !report.suspended.length && !report.oneCardFromBan.length) {
+      text(ctx, 'No injuries or suspensions. Touch wood.', rx + 352, statusY, 13, '#b9cdd9', 'left', 600);
+    }
+
+    // Club pulse: academy star, top scout target, training, sponsor.
+    const academyStar = [...career.academy].sort((a, b) => b.potential - a.potential)[0];
+    const scoutStar = career.scouts[0];
+    const training = TRAINING_FOCUSES.find((f) => f.id === career.training.focus);
+    text(ctx, 'CLUB PULSE', rx + 28, 352, 13.5, '#9fb4c4', 'left', 900);
+    text(ctx, academyStar
+      ? `🎓 Academy: ${academyStar.fullName} (${academyStar.role}, ${academyStar.age}) OVR ${academyStar.overall} → POT ${academyStar.potential}`
+      : '🎓 Academy: intake promoted — new class next season',
+    rx + 28, 376, 13.5, '#d7e4ee', 'left', 650);
+    text(ctx, scoutStar
+      ? `🔭 Top scout target: ${scoutStar.fullName} (${scoutStar.role}, ${scoutStar.age}) POT ${scoutStar.potential} · ${scoutStar.askingPrice.toFixed(1)}m`
+      : '🔭 Scouts: no live targets — refresh the sweep',
+    rx + 28, 398, 13.5, '#d7e4ee', 'left', 650);
+    text(ctx, `🏋 Training: ${training ? training.label : career.training.focus} · ` +
+      `${TRAINING_INTENSITIES[career.training.intensity].label} · ` +
+      (career.sponsor ? `Sponsor: ${career.sponsor.name}` : 'No sponsor signed yet'),
+    rx + 28, 420, 13.5, '#d7e4ee', 'left', 650);
   }
 
-  text(ctx, 'CLUB NEWS', rx + 28, 372, 14, '#9fb4c4', 'left', 900);
-  career.news.slice(0, 4).forEach((item, i) => {
-    wrapText(ctx, `• ${item}`, rx + 28, 396 + i * 34, rw - 56, 13.5, '#d7e4ee', 18, 2);
+  text(ctx, 'CLUB NEWS', rx + 28, 452, 13.5, '#9fb4c4', 'left', 900);
+  career.news.slice(0, 3).forEach((item, i) => {
+    wrapText(ctx, `• ${item}`, rx + 28, 474 + i * 32, rw - 56, 13, '#d7e4ee', 17, 2);
   });
   const fin = career.finances;
-  text(ctx, `Finances: gate +${fin.gate.toFixed(1)}m · wages −${fin.wages.toFixed(1)}m · ` +
-    `transfers in +${fin.transfersIn.toFixed(1)}m / out −${fin.transfersOut.toFixed(1)}m` +
+  text(ctx, `Finances: gate +${fin.gate.toFixed(1)}m · wages −${fin.wages.toFixed(1)}m · sponsor +${fin.sponsor.toFixed(1)}m · ` +
+    `transfers +${fin.transfersIn.toFixed(1)}m/−${fin.transfersOut.toFixed(1)}m` +
     (fin.prize ? ` · prize +${fin.prize.toFixed(1)}m` : ''),
-  rx + 28, 592, 13, '#9fb4c4', 'left', 700);
+  rx + 28, 578, 12.5, '#9fb4c4', 'left', 700);
 
   if (!career.finished && fixture) {
     const opponent = fixture.home === career.userTeamIndex ? fixture.away : fixture.home;
-    addButton(G, 36, 632, 400, 52, `▶  Play Round ${career.round + 1} v ${TEAMS[opponent].name}`, 'playCareerMatch', { primary: true });
+    addButton(G, 36, 604, 548, 48, `▶  Play Round ${career.round + 1} v ${TEAMS[opponent].name}`, 'playCareerMatch', { primary: true });
+  } else if (career.finished && !career.careerOver) {
+    addButton(G, 36, 604, 548, 48, `▶  Start Season ${career.season + 1} in ${career.seasonOutcome && career.seasonOutcome.promoted ? 'Division One' : career.seasonOutcome && career.seasonOutcome.relegated ? 'Division Two' : DIVISION_NAMES[career.division]}`,
+      'nextSeason', { primary: true });
   } else {
-    addButton(G, 36, 632, 400, 52, '💼  New Career', 'menuCareer', { primary: true });
+    addButton(G, 36, 604, 548, 48, '💼  New Career', 'menuCareer', { primary: true });
   }
-  addButton(G, 452, 632, 190, 52, '🔁 Transfers', 'openTransfers');
-  addButton(G, 656, 632, 170, 52, '👥 Squad', 'openSquad');
-  addButton(G, 840, 632, 180, 52, '⚙ Tactics', 'openTactics');
-  addButton(G, 1034, 632, 210, 52, 'Main Menu', 'mainMenu');
-  void cx;
+  const officeButtons = [
+    ['🔁 Transfers', 'openTransfers'],
+    ['👥 Squad', 'openSquad'],
+    ['🎓 Academy', 'openAcademy'],
+    ['🔭 Scouting', 'openScouting'],
+    ['🏋 Training', 'openTraining'],
+    ['🏟 Club & Board', 'openClub'],
+    ['🎯 Set Pieces', 'openSetPieces'],
+    ['⚙ Tactics', 'openTactics'],
+  ];
+  officeButtons.forEach(([label, action], i) => {
+    const col = i % 4;
+    const row = Math.floor(i / 4);
+    addButton(G, 608 + col * 162, 604 + row * 50, 154, 44, label, action, { small: true });
+  });
+  addButton(G, 36, 660, 548, 44, 'Main Menu', 'mainMenu', { small: true });
 }
+
 
 function wrapText(ctx, value, x, y, maxWidth, size, colour, lineHeight, maxLines) {
   const words = String(value).split(' ');
@@ -959,7 +1351,7 @@ export function drawTransfersScreen(ctx, G) {
     text(ctx, `${listing.fullName}`, 60, y, 14.5, '#ffffff', 'left', 800);
     text(ctx, `${listing.role} · age ${listing.age} · ${TEAMS[listing.fromClub].short}`,
       300, y, 13, '#b9cdd9', 'left', 600);
-    text(ctx, `OVR ${listing.overall}`, 470, y, 14, '#ffd166', 'center', 900);
+    text(ctx, `OVR ${listing.overall} · POT ${listing.potential}`, 470, y, 13.5, '#ffd166', 'center', 900);
     text(ctx, `PAC ${listing.attributes.pace} SHO ${listing.attributes.shooting} PAS ${listing.attributes.passing}`,
       560, y, 12.5, '#9fb4c4', 'left', 600);
     addButton(G, 656, y - 19, 104, 27, `${listing.askingPrice.toFixed(1)}m`, `buyPlayer:${i}`,
@@ -987,8 +1379,8 @@ export function drawSquadScreen(ctx, G) {
   text(ctx, 'Attributes, fitness, morale, form, injuries and suspensions at a glance',
     VIEW.width / 2, 80, 15, '#cfe3d4', 'center', 700);
   panel(ctx, 90, 100, 1100, 518, 0.92);
-  const headers = [['#', 130], ['Player', 175], ['Role', 430], ['Age', 485], ['OVR', 540],
-    ['Apps', 600], ['Goals', 665], ['Form', 735], ['Fitness', 815], ['Morale', 905], ['Status', 985]];
+  const headers = [['#', 130], ['Player', 175], ['Role', 420], ['Age', 472], ['OVR', 522], ['POT', 572],
+    ['Apps', 628], ['Goals', 688], ['Form', 748], ['Fitness', 828], ['Morale', 912], ['Status', 985]];
   for (const [label, x] of headers) {
     text(ctx, label, x, 130, 13, '#9fb4c4', label === 'Player' || label === 'Status' ? 'left' : 'center', 900);
   }
@@ -1001,19 +1393,20 @@ export function drawSquadScreen(ctx, G) {
       const unavailable = player.injuryRounds > 0 || player.suspensionRounds > 0;
       text(ctx, String(player.number), 130, y, 13, '#9fb4c4', 'center', 700);
       text(ctx, player.fullName, 175, y, 13.5, unavailable ? '#f49cbb' : '#ffffff', 'left', 700);
-      text(ctx, player.role, 430, y, 13, '#ffd166', 'center', 800);
-      text(ctx, String(player.age), 485, y, 13, '#e8f2f8', 'center', 600);
-      text(ctx, String(player.overall), 540, y, 14, '#ffffff', 'center', 900);
-      text(ctx, String(player.apps), 600, y, 13, '#e8f2f8', 'center', 600);
-      text(ctx, String(player.goals), 665, y, 13, '#e8f2f8', 'center', 600);
-      text(ctx, player.form.toFixed(1), 735, y, 13, player.form >= 7 ? '#06d6a0' : '#e8f2f8', 'center', 700);
-      roundRect(ctx, 780, y - 9, 70, 8, 4);
+      text(ctx, player.role, 420, y, 13, '#ffd166', 'center', 800);
+      text(ctx, String(player.age), 472, y, 13, '#e8f2f8', 'center', 600);
+      text(ctx, String(player.overall), 522, y, 14, '#ffffff', 'center', 900);
+      text(ctx, String(player.potential ?? player.overall), 572, y, 13, '#4cc9f0', 'center', 800);
+      text(ctx, String(player.apps), 628, y, 13, '#e8f2f8', 'center', 600);
+      text(ctx, String(player.goals), 688, y, 13, '#e8f2f8', 'center', 600);
+      text(ctx, player.form.toFixed(1), 748, y, 13, player.form >= 7 ? '#06d6a0' : '#e8f2f8', 'center', 700);
+      roundRect(ctx, 793, y - 9, 70, 8, 4);
       ctx.fillStyle = 'rgba(255,255,255,0.14)';
       ctx.fill();
-      roundRect(ctx, 780, y - 9, 70 * clamp(player.fitness / 100, 0, 1), 8, 4);
+      roundRect(ctx, 793, y - 9, 70 * clamp(player.fitness / 100, 0, 1), 8, 4);
       ctx.fillStyle = player.fitness > 70 ? '#06d6a0' : player.fitness > 45 ? '#ffd166' : '#ef476f';
       ctx.fill();
-      text(ctx, String(Math.round(player.morale)), 905, y, 13, '#e8f2f8', 'center', 600);
+      text(ctx, String(Math.round(player.morale)), 912, y, 13, '#e8f2f8', 'center', 600);
       const status = player.injuryRounds > 0 ? `🩹 Injured (${player.injuryRounds})`
         : player.suspensionRounds > 0 ? `🟥 Banned (${player.suspensionRounds})`
         : player.yellowAccum >= 4 ? `🟨 ${player.yellowAccum} yellows`
@@ -1021,6 +1414,266 @@ export function drawSquadScreen(ctx, G) {
       text(ctx, status, 985, y, 13, unavailable ? '#f49cbb' : '#9fb4c4', 'left', 600);
     });
   addButton(G, VIEW.width / 2 - 170, 634, 340, 50, '←  Back to the Office', 'backToCareer', { primary: true });
+}
+
+function officeHeader(ctx, G, title, subtitle) {
+  ctx.fillStyle = 'rgba(4,16,24,0.96)';
+  ctx.fillRect(0, 0, VIEW.width, VIEW.height);
+  text(ctx, title, VIEW.width / 2, 50, 34, '#ffffff', 'center', 900);
+  text(ctx, subtitle, VIEW.width / 2, 78, 15, '#cfe3d4', 'center', 700);
+  if (G.message) text(ctx, G.message, VIEW.width / 2, 104, 15.5, '#ffd166', 'center', 800);
+}
+
+export function drawAcademyScreen(ctx, G) {
+  const career = G.career;
+  officeHeader(ctx, G, '🎓 YOUTH ACADEMY',
+    `${TEAMS[career.userTeamIndex].name} academy · ${career.academy.length} prospects · promote the best, coach the rest`);
+  panel(ctx, 90, 122, 1100, 452, 0.92);
+  const headers = [['Player', 130], ['Role', 430], ['Age', 500], ['OVR', 570], ['Potential', 680],
+    ['PAC', 790], ['SHO', 855], ['PAS', 920], ['DEF', 985], ['Value', 1055]];
+  for (const [label, x] of headers) {
+    text(ctx, label, x, 152, 13, '#9fb4c4', label === 'Player' ? 'left' : 'center', 900);
+  }
+  if (!career.academy.length) {
+    text(ctx, 'The academy is empty — the next intake arrives with the new season.',
+      VIEW.width / 2, 300, 17, '#b9cdd9', 'center', 700);
+  }
+  career.academy.forEach((youth, i) => {
+    const y = 190 + i * 46;
+    text(ctx, youth.fullName, 130, y, 16, '#ffffff', 'left', 800);
+    text(ctx, youth.role, 430, y, 14, '#ffd166', 'center', 800);
+    text(ctx, String(youth.age), 500, y, 14, '#e8f2f8', 'center', 700);
+    text(ctx, String(youth.overall), 570, y, 16, '#ffffff', 'center', 900);
+    // Potential bar: current overall against the ceiling.
+    roundRect(ctx, 620, y - 11, 120, 12, 6);
+    ctx.fillStyle = 'rgba(255,255,255,0.14)';
+    ctx.fill();
+    roundRect(ctx, 620, y - 11, 120 * clamp(youth.potential / 100, 0, 1), 12, 6);
+    ctx.fillStyle = 'rgba(76,201,240,0.45)';
+    ctx.fill();
+    roundRect(ctx, 620, y - 11, 120 * clamp(youth.overall / 100, 0, 1), 12, 6);
+    ctx.fillStyle = '#06d6a0';
+    ctx.fill();
+    text(ctx, String(youth.potential), 680, y + 22, 12, '#4cc9f0', 'center', 800);
+    text(ctx, String(youth.attributes.pace), 790, y, 14, '#e8f2f8', 'center', 700);
+    text(ctx, String(youth.attributes.shooting), 855, y, 14, '#e8f2f8', 'center', 700);
+    text(ctx, String(youth.attributes.passing), 920, y, 14, '#e8f2f8', 'center', 700);
+    text(ctx, String(youth.attributes.defense), 985, y, 14, '#e8f2f8', 'center', 700);
+    text(ctx, `${youth.value.toFixed(1)}m`, 1055, y, 14, '#ffd166', 'center', 800);
+    addButton(G, 1096, y - 20, 82, 34, 'Promote', `promoteYouth:${youth.rosterId}`,
+      { small: true, primary: youth.potential >= 82 });
+  });
+  addButton(G, VIEW.width / 2 - 360, 592, 340, 50, '🏋 Academy Coaching Week (0.5m)', 'trainAcademy');
+  addButton(G, VIEW.width / 2 + 20, 592, 340, 50, '←  Back to the Office', 'backToCareer', { primary: true });
+}
+
+export function drawScoutingScreen(ctx, G) {
+  const career = G.career;
+  officeHeader(ctx, G, '🔭 SCOUTING DESK',
+    `Budget ${career.budget.toFixed(1)}m crowns · young, high-potential targets from both divisions, graded A to C`);
+  panel(ctx, 60, 122, 1160, 452, 0.92);
+  career.scouts.slice(0, 8).forEach((report, i) => {
+    const y = 162 + i * 51;
+    ctx.fillStyle = report.grade === 'A' ? '#06d6a0' : report.grade === 'B' ? '#ffd166' : '#9fb4c4';
+    roundRect(ctx, 84, y - 22, 36, 36, 9);
+    ctx.fill();
+    text(ctx, report.grade, 102, y + 3, 20, '#14202a', 'center', 900);
+    text(ctx, report.fullName, 136, y - 2, 16, '#ffffff', 'left', 800);
+    text(ctx, report.note, 136, y + 19, 12.5, '#9fb4c4', 'left', 600);
+    text(ctx, `${report.role} · age ${report.age} · ${TEAMS[report.fromClub].name}`,
+      470, y, 13.5, '#b9cdd9', 'left', 700);
+    text(ctx, `OVR ${report.overall}`, 760, y, 15, '#ffffff', 'center', 900);
+    text(ctx, `POT ${report.potential}`, 850, y, 15, '#4cc9f0', 'center', 900);
+    text(ctx, `PAC ${report.attributes.pace} SHO ${report.attributes.shooting} PAS ${report.attributes.passing}`,
+      980, y, 12.5, '#9fb4c4', 'center', 600);
+    addButton(G, 1086, y - 20, 112, 36, `Sign ${report.askingPrice.toFixed(1)}m`, `signScouted:${i}`,
+      { small: true, primary: career.budget >= report.askingPrice, disabled: career.budget < report.askingPrice });
+  });
+  addButton(G, VIEW.width / 2 - 360, 592, 340, 50, '🔭 Fresh Scouting Sweep (0.4m)', 'refreshScouts');
+  addButton(G, VIEW.width / 2 + 20, 592, 340, 50, '←  Back to the Office', 'backToCareer', { primary: true });
+}
+
+export function drawTrainingScreen(ctx, G) {
+  const career = G.career;
+  officeHeader(ctx, G, '🏋 TRAINING GROUND',
+    'This week\'s focus and intensity apply after every round — youngsters gain fastest');
+  panel(ctx, 90, 122, 540, 452, 0.92);
+  text(ctx, 'TRAINING FOCUS', 360, 156, 15, '#9fb4c4', 'center', 900);
+  TRAINING_FOCUSES.forEach((focus, i) => {
+    const y = 176 + i * 76;
+    addButton(G, 120, y, 480, 62, `${focus.label}${career.training.focus === focus.id ? '  ✓' : ''}`,
+      `setTrainingFocus:${focus.id}`, { primary: career.training.focus === focus.id });
+    text(ctx, focus.blurb, 360, y + 82 - 14, 12.5, 'rgba(200,216,228,0.85)', 'center', 600);
+  });
+  panel(ctx, 660, 122, 530, 452, 0.92);
+  text(ctx, 'INTENSITY', 925, 156, 15, '#9fb4c4', 'center', 900);
+  TRAINING_INTENSITIES.forEach((intensity, i) => {
+    const y = 176 + i * 92;
+    addButton(G, 700, y, 450, 62, `${intensity.label}${career.training.intensity === intensity.id ? '  ✓' : ''}`,
+      `setTrainingIntensity:${intensity.id}`, { primary: career.training.intensity === intensity.id });
+    text(ctx, intensity.blurb, 925, y + 82 - 14, 12.5, 'rgba(200,216,228,0.85)', 'center', 600);
+  });
+  const focus = TRAINING_FOCUSES.find((f) => f.id === career.training.focus);
+  text(ctx, `Current plan: ${focus ? focus.label : career.training.focus} · ` +
+    `${TRAINING_INTENSITIES[career.training.intensity].label}`,
+  925, 488, 16, '#ffd166', 'center', 900);
+  text(ctx, 'Set-piece focus also sharpens your designed routines on matchday.',
+    925, 516, 13, '#b9cdd9', 'center', 600);
+  text(ctx, 'Intense weeks grow players fastest — and break a few.',
+    925, 540, 13, '#b9cdd9', 'center', 600);
+  addButton(G, VIEW.width / 2 - 170, 592, 340, 50, '←  Back to the Office', 'backToCareer', { primary: true });
+}
+
+export function drawClubScreen(ctx, G) {
+  const career = G.career;
+  const team = TEAMS[career.userTeamIndex];
+  officeHeader(ctx, G, '🏟 CLUB & BOARD',
+    `${team.name} · ${team.stadium} · capacity ${careerCapacity(career).toLocaleString('en-GB')} · budget ${career.budget.toFixed(1)}m crowns`);
+  // Finances ledger.
+  panel(ctx, 60, 122, 560, 452, 0.92);
+  text(ctx, 'FINANCES THIS SEASON', 340, 156, 15, '#9fb4c4', 'center', 900);
+  const fin = career.finances;
+  const rows = [
+    ['Gate receipts', fin.gate, true],
+    ['Sponsor income', fin.sponsor, true],
+    ['Prize money', fin.prize, true],
+    ['Player sales', fin.transfersIn, true],
+    ['Wages', -fin.wages, false],
+    ['Signings', -fin.transfersOut, false],
+    ['Academy', -fin.academy, false],
+    ['Scouting', -fin.scouting, false],
+    ['Stadium works', -fin.stadium, false],
+  ];
+  rows.forEach(([label, value, income], i) => {
+    const y = 192 + i * 36;
+    text(ctx, label, 96, y, 15, '#e8f2f8', 'left', 700);
+    text(ctx, `${value >= 0 ? '+' : '−'}${Math.abs(value).toFixed(1)}m`, 584, y, 15,
+      income ? '#06d6a0' : '#f49cbb', 'right', 900);
+  });
+  text(ctx, `Board confidence ${Math.round(career.boardConfidence)} · Objective: ${career.objective.label}`,
+    340, 540, 14, '#ffd166', 'center', 800);
+  // Sponsor, tickets, stadium.
+  panel(ctx, 648, 122, 572, 452, 0.92);
+  text(ctx, 'SHIRT SPONSOR', 934, 156, 15, '#9fb4c4', 'center', 900);
+  if (career.sponsor) {
+    text(ctx, `${career.sponsor.name} — ${career.sponsor.weekly.toFixed(2)}m crowns a week`,
+      934, 192, 16, '#06d6a0', 'center', 900);
+    text(ctx, 'Contract runs to the end of the season.', 934, 218, 13, '#b9cdd9', 'center', 600);
+  } else {
+    career.sponsorOffers.forEach((offer, i) => {
+      addButton(G, 684, 172 + i * 56, 500, 46,
+        `${offer.name}: ${offer.signingBonus.toFixed(1)}m now + ${offer.weekly.toFixed(2)}m/week`,
+        `chooseSponsor:${i}`, { small: true });
+    });
+  }
+  text(ctx, 'TICKET PRICES', 934, 362, 15, '#9fb4c4', 'center', 900);
+  TICKET_LEVELS.forEach((level, i) => {
+    addButton(G, 684 + i * 172, 378, 164, 44, `${level.label.split(' ')[0]}${career.ticketLevel === level.id ? ' ✓' : ''}`,
+      `setTicketLevel:${level.id}`, { small: true, primary: career.ticketLevel === level.id });
+  });
+  text(ctx, TICKET_LEVELS[career.ticketLevel].blurb, 934, 446, 13, '#b9cdd9', 'center', 600);
+  text(ctx, 'STADIUM', 934, 482, 15, '#9fb4c4', 'center', 900);
+  const nextUpgrade = STADIUM_UPGRADES[career.stadiumLevel];
+  if (nextUpgrade) {
+    addButton(G, 734, 496, 400, 46,
+      `🏗 ${nextUpgrade.label} (+${nextUpgrade.capacity.toLocaleString('en-GB')}) — ${nextUpgrade.cost}m`,
+      'upgradeStadium', { small: true, disabled: career.budget < nextUpgrade.cost });
+  } else {
+    text(ctx, 'The stadium is at full expansion. A fortress.', 934, 524, 14, '#06d6a0', 'center', 800);
+  }
+  addButton(G, VIEW.width / 2 - 170, 592, 340, 50, '←  Back to the Office', 'backToCareer', { primary: true });
+}
+
+// Set-piece designer: pick corner or free kick, pick a routine, then click
+// the pitch to place the five attackers. Spots apply live in matches.
+export function drawSetPieceScreen(ctx, G) {
+  const career = G.career;
+  const design = G.setPieceDesign;
+  const kind = design.kind;
+  const plan = career.setPieces[kind];
+  officeHeader(ctx, G, '🎯 SET-PIECE DESIGNER',
+    'Design your corner and free-kick routines — five attackers take these spots in matches');
+  addButton(G, 330, 116, 300, 44, `⚑ Corners${kind === 'corner' ? '  ✓' : ''}`, 'setPieceKind:corner',
+    { primary: kind === 'corner' });
+  addButton(G, 650, 116, 300, 44, `🎯 Free Kicks${kind === 'freekick' ? '  ✓' : ''}`, 'setPieceKind:freekick',
+    { primary: kind === 'freekick' });
+  // Routines.
+  SET_PIECE_ROUTINES[kind].forEach((routine, i) => {
+    const y = 184 + i * 78;
+    addButton(G, 60, y, 330, 52, `${routine.label}${plan.routine === routine.id ? '  ✓' : ''}`,
+      `setPieceRoutine:${routine.id}`, { small: true, primary: plan.routine === routine.id });
+    text(ctx, routine.blurb, 225, y + 70, 12, '#9fb4c4', 'center', 600);
+  });
+  text(ctx, 'Click a numbered attacker,', 225, 522, 13.5, '#cfe3d4', 'center', 700);
+  text(ctx, 'then click the pitch to move him.', 225, 544, 13.5, '#cfe3d4', 'center', 700);
+  addButton(G, 60, 566, 330, 46, '↺ Reset Spots', 'setPieceReset', { small: true });
+  // Attacking-third pitch: goal on the right.
+  const px = 430;
+  const py = 184;
+  const pw = 790;
+  const ph = 428;
+  panel(ctx, px - 14, py - 14, pw + 28, ph + 28, 0.92);
+  ctx.fillStyle = '#1e6b38';
+  roundRect(ctx, px, py, pw, ph, 10);
+  ctx.fill();
+  for (let i = 0; i < 10; i++) {
+    if (i % 2 === 0) continue;
+    ctx.fillStyle = 'rgba(255,255,255,0.05)';
+    ctx.fillRect(px + (pw / 10) * i, py, pw / 10, ph);
+  }
+  ctx.strokeStyle = 'rgba(255,255,255,0.85)';
+  ctx.lineWidth = 2;
+  ctx.strokeRect(px + 10, py + 10, pw - 20, ph - 20);
+  // Penalty box and six-yard box at the right (goal) end.
+  const boxW = pw * (16.5 / 52.5);
+  ctx.strokeRect(px + pw - 10 - boxW, py + ph * 0.2, boxW, ph * 0.6);
+  const sixW = pw * (5.5 / 52.5);
+  ctx.strokeRect(px + pw - 10 - sixW, py + ph * 0.36, sixW, ph * 0.28);
+  ctx.beginPath();
+  ctx.ellipse(px + pw - 10 - pw * (11 / 52.5), py + ph / 2, 4, 4, 0, 0, Math.PI * 2);
+  ctx.fillStyle = '#ffffff';
+  ctx.fill();
+  // Goal.
+  ctx.fillStyle = '#ffffff';
+  ctx.fillRect(px + pw - 6, py + ph / 2 - 26, 6, 52);
+  text(ctx, 'GOAL →', px + pw - 52, py + 34, 13, 'rgba(255,255,255,0.85)', 'center', 900);
+  if (kind === 'corner') {
+    text(ctx, '⚑ corner', px + pw - 52, py + ph - 22, 13, '#ffd166', 'center', 900);
+    ctx.fillStyle = '#ffd166';
+    ctx.beginPath();
+    ctx.arc(px + pw - 12, py + ph - 12, 5, 0, Math.PI * 2);
+    ctx.fill();
+  } else {
+    text(ctx, '🎯 free kick', px + 76, py + ph / 2 - 14, 13, '#ffd166', 'center', 900);
+    ctx.fillStyle = '#ffffff';
+    ctx.beginPath();
+    ctx.arc(px + 76, py + ph / 2 + 8, 6, 0, Math.PI * 2);
+    ctx.fill();
+  }
+  // Designed spots: dx metres back from the goal line, y across.
+  const spotToScreen = (spot) => ({
+    x: px + pw - 10 - (spot.dx / 52.5) * (pw - 20),
+    y: py + ph / 2 + (spot.y / 34) * (ph / 2 - 14),
+  });
+  // Click-to-place surface first, so the spot buttons sit on top of it.
+  addButton(G, px, py, pw, ph, '', 'setPiecePlace', { invisible: true });
+  plan.spots.forEach((spot, i) => {
+    const pos = spotToScreen(spot);
+    const selected = design.selected === i;
+    ctx.fillStyle = TEAMS[career.userTeamIndex].kit;
+    ctx.strokeStyle = selected ? '#ffd166' : '#ffffff';
+    ctx.lineWidth = selected ? 3.4 : 2;
+    ctx.beginPath();
+    ctx.arc(pos.x, pos.y, selected ? 21 : 18, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.stroke();
+    text(ctx, String(i + 1), pos.x, pos.y + 6, 16, '#ffffff', 'center', 900);
+    addButton(G, pos.x - 22, pos.y - 22, 44, 44, '', `setPieceSelect:${i}`, { invisible: true });
+  });
+  const routine = SET_PIECE_ROUTINES[kind].find((r) => r.id === plan.routine);
+  text(ctx, `${kind === 'corner' ? 'Corner' : 'Free-kick'} routine: ${routine ? routine.label : plan.routine} · attacker ${design.selected + 1} selected`,
+    px + pw / 2, py + ph + 44, 15, '#ffd166', 'center', 900);
+  addButton(G, VIEW.width / 2 - 170, 660, 340, 46, '←  Back to the Office', 'backToCareer', { primary: true });
 }
 
 export function drawTacticsScreen(ctx, G) {

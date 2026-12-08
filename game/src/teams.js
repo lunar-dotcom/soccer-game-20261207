@@ -1,4 +1,4 @@
-// teams.js — the eight formations, squad building from the 288-player
+// teams.js — the eight formations, squad building from the 576-player
 // database, benches and kickoff spots. Anchors are written for a team
 // attacking +x with its own goal at -x; the match mirrors them when a side
 // attacks the other way.

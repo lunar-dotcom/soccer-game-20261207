@@ -1,6 +1,7 @@
-// render.js — painting the ground: sixteen stadiums (roof, capacity crowd,
-// pitch tint), striped pitch and markings, ad boards, goals with nets,
-// animated players, the ball, and eight weathers of light and air.
+// render.js — painting the ground: thirty-two stadiums (roof, capacity
+// crowd, pitch tint), striped pitch and markings, ad boards, goals with
+// nets, animated players, the ball, eight weathers of light and air, and
+// the offside line drawn over VAR checks and replays.
 
 import {
   VIEW, PITCH, SCREEN, SPONSORS, clamp,
@@ -415,7 +416,7 @@ function drawPlayer(ctx, M, player, time) {
   const bounce = player.celebrateT > 0
     ? Math.abs(Math.sin(time * 9 + player.id)) * 7
     : speed > 0.6 ? Math.abs(Math.sin(player.runPhase)) * 2.2 : Math.sin(time * 2 + player.id) * 0.5;
-  const h = 31 * player.height;
+  const h = 37 * player.height;
   const lean = clamp(speed * 0.012, 0, 0.16) * Math.cos(player.dir);
   const dive = player.diveT > 0 ? player.diveDir * 0.9 : 0;
 
@@ -524,12 +525,22 @@ function drawPlayer(ctx, M, player, time) {
   if (M.ball.owner === player) {
     ctx.fillStyle = player.team === M.userTeam ? '#ffd166' : '#ffffff';
     ctx.beginPath();
-    const bobY = groundY - h - 12 + Math.sin(time * 6) * 1.6;
-    ctx.moveTo(x - 6, bobY);
-    ctx.lineTo(x + 6, bobY);
-    ctx.lineTo(x, bobY + 7);
+    const bobY = groundY - h - 14 + Math.sin(time * 6) * 1.6;
+    ctx.moveTo(x - 7, bobY);
+    ctx.lineTo(x + 7, bobY);
+    ctx.lineTo(x, bobY + 8);
     ctx.closePath();
     ctx.fill();
+    // Broadcast name plate over the man on the ball.
+    ctx.font = '800 13px "Trebuchet MS", sans-serif';
+    const label = `${player.number} ${player.name}`;
+    const labelW = ctx.measureText(label).width + 16;
+    ctx.fillStyle = 'rgba(6,18,28,0.82)';
+    roundRect(ctx, x - labelW / 2, bobY - 26, labelW, 19, 6);
+    ctx.fill();
+    ctx.fillStyle = '#ffffff';
+    ctx.textAlign = 'center';
+    ctx.fillText(label, x, bobY - 12);
   }
   if (player.yellowCards > 0 && !player.sentOff) {
     ctx.fillStyle = '#ffd60a';
@@ -684,6 +695,40 @@ export function drawAtmosphere(ctx, M, time) {
     ctx.fillStyle = sun;
     ctx.fillRect(0, 0, VIEW.width, VIEW.height);
   }
+}
+
+// The broadcast offside line: a glowing vertical ruled across the pitch at
+// the second-last defender, with the shaded offside zone beyond it. Drawn
+// during VAR checks, offside replays and goal replays of checked goals.
+export function drawOffsideLine(ctx, M, lineX, time) {
+  if (lineX === null || lineX === undefined) return;
+  const x = sx(clamp(lineX, -PITCH.halfLength, PITCH.halfLength));
+  const pulse = 0.75 + Math.sin((time || 0) * 5) * 0.25;
+  ctx.save();
+  // Shade the offside side (toward the goal being attacked).
+  const attackingRight = lineX >= 0;
+  ctx.fillStyle = 'rgba(239,71,111,0.13)';
+  if (attackingRight) ctx.fillRect(x, SCREEN.pitchTop, SCREEN.pitchRight - x, SCREEN.pitchBottom - SCREEN.pitchTop);
+  else ctx.fillRect(SCREEN.pitchLeft, SCREEN.pitchTop, x - SCREEN.pitchLeft, SCREEN.pitchBottom - SCREEN.pitchTop);
+  ctx.strokeStyle = `rgba(255,209,102,${pulse})`;
+  ctx.lineWidth = 3.4;
+  ctx.setLineDash([12, 7]);
+  ctx.beginPath();
+  ctx.moveTo(x, SCREEN.pitchTop - 6);
+  ctx.lineTo(x, SCREEN.pitchBottom + 6);
+  ctx.stroke();
+  ctx.setLineDash([]);
+  ctx.font = '900 13px "Trebuchet MS", sans-serif';
+  ctx.textAlign = 'center';
+  const label = 'OFFSIDE LINE';
+  const labelW = ctx.measureText(label).width + 18;
+  ctx.fillStyle = 'rgba(6,18,28,0.88)';
+  roundRect(ctx, x - labelW / 2, SCREEN.pitchTop - 34, labelW, 22, 7);
+  ctx.fill();
+  ctx.fillStyle = '#ffd166';
+  ctx.fillText(label, x, SCREEN.pitchTop - 19);
+  ctx.restore();
+  void M;
 }
 
 export function roundRect(ctx, x, y, w, h, r) {

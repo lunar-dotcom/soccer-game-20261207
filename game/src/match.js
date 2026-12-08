@@ -1,8 +1,10 @@
-// match.js — the match state machine: kickoff, open play, goals, set pieces,
-// halves, full time, live stats (possession, xG, momentum), player ratings,
-// substitutions, injuries, skill moves, highlight recording and goal
-// replays. AI decisions live in ai.js, the laws in rules.js, motion in
-// physics.js, tactics in tactics.js, commentary in commentary.js.
+// match.js — the match state machine: kickoff, open play, goals, set pieces
+// (including the manager's designed routines), halves, full time, the stats
+// centre feed (shot map, possession heatmap, momentum history, xG), player
+// ratings, substitutions, injuries, skill moves, highlight recording, goal
+// replays with the offside line drawn on, offside replays, and VAR-style
+// reviews of tight goals. AI decisions live in ai.js, the laws in rules.js,
+// motion in physics.js, tactics in tactics.js, commentary in commentary.js.
 
 import {
   PITCH, TEAMS, DIFFICULTIES, WEATHERS, MATCH_LENGTHS,
@@ -18,16 +20,16 @@ import {
   ballOutOfPlay, ballSpeed, movePlayerToward, separatePlayers, trapQuality,
   clampPlayerToGrounds,
 } from './physics.js';
-import { restartForOutBall, offsidePositionIds, isInPenaltyBox, resolveTackle, cardForFoul, setPieceSpot, RESTART_LABELS } from './rules.js';
+import { restartForOutBall, offsidePositionIds, offsideLineX, isInPenaltyBox, resolveTackle, cardForFoul, setPieceSpot, RESTART_LABELS } from './rules.js';
 import { updateCarrierAI, updateOffBallAI, anchorFor, passingOptions, goalPosition } from './ai.js';
 import { playWhistle, playKick, playTackle, playPostClang, playSave, playGoalRoar, playCard, playBounce, setCrowdExcitement } from './audio.js';
 import * as input from './input.js';
 
 export function createGameState() {
   return {
-    screen: 'menu', // menu | teams | match | cup | league | career | transfers | squad | tactics | shootout | scenarios | help
+    screen: 'menu', // menu | teams | match | cup | tournament | league | career | transfers | squad | academy | scouting | training | club | setpieces | tactics | shootout | scenarios | help
     menuIndex: 0,
-    mode: 'friendly', // friendly | cup | league | career | shootout | scenarios
+    mode: 'friendly', // friendly | cup | continental | world | league | career | shootout | scenarios
     userTeamIndex: 0,
     opponentIndex: 1,
     difficultyIndex: 2,
@@ -36,9 +38,12 @@ export function createGameState() {
     tactics: defaultTactics(TEAMS[0].formation),
     rng: makeRng((Date.now() % 2147483647) || 7),
     cup: null,
+    tournament: null, // continental / world group tournament
     league: null,
     career: null,
     careerTab: 'hub',
+    statsTab: 'shotmap', // full-time stats centre tab
+    setPieceDesign: { kind: 'corner', selected: 0 },
     shootout: null,
     scenario: null,
     match: null,
@@ -66,6 +71,13 @@ function freshStats() {
     woodwork: [0, 0],
     distanceKm: [0, 0],
   };
+}
+
+// Possession heatmap grid: 12 columns goal-to-goal, 8 rows across.
+export const HEAT_COLS = 12;
+export const HEAT_ROWS = 8;
+function freshHeatGrid() {
+  return Array.from({ length: HEAT_ROWS }, () => Array(HEAT_COLS).fill(0));
 }
 
 export function startMatch(G, options) {
@@ -111,9 +123,23 @@ export function startMatch(G, options) {
     scorers: [],
     highlights: [], // { minute, kind, team, text }
     replayFrames: [], // rolling positions for goal replays
-    goalClips: [], // { scorer, minute, frames }
+    goalClips: [], // { scorer, minute, frames, lineX? }
     replay: null, // { clip, t, returnPhase }
     momentum: 0, // -1 away on top .. 1 user on top
+    // Stats centre feed, sampled live all match.
+    shotMap: [], // { team, x, y, xg, minute, outcome: goal|saved|post|off }
+    heat: [freshHeatGrid(), freshHeatGrid()], // possession heatmap per team
+    momentumHistory: [], // { minute, value } for the momentum graph
+    sampleT: 0,
+    // VAR-style review and the delayed offside flag.
+    varCheck: null, // { decision, reason, lineX, scorerName, team }
+    varChecks: 0,
+    pendingGoal: null,
+    tightCall: null, // marginal onside reception, checked if it becomes a goal
+    pendingOffside: null, // marginal offside: flag delayed for the VAR check
+    offsideReplay: null, // { lineX, playerName, restart }
+    setPieceDesign: opts.setPieces || null, // manager's designed routines
+    setPieceDrilled: Boolean(opts.setPieceDrilled),
     cards: { yellow: [], red: [] }, // rosterIds, for career bans
     injuredList: [], // rosterIds carried off, for career
     skillCooldown: 0,
@@ -274,6 +300,8 @@ export function passTo(M, player, receiver, kind, exemptOffside) {
     kind,
     exempt: Boolean(exemptOffside) || kind === 'throw',
     offsideIds: offsidePositionIds(M.players, ball, player.team, M.attackDir),
+    lineX: offsideLineX(M.players, ball, player.team, M.attackDir),
+    positions: new Map(M.players.filter((p) => p.team === player.team).map((p) => [p.id, p.x])),
   };
   strikeBall(ball, player, tx + errX, ty + errY, speed, lift, 0);
   M.passReceiver = receiver;
@@ -293,6 +321,8 @@ export function passToPoint(M, player, tx, ty, kind) {
     kind,
     exempt: kind === 'throw',
     offsideIds: offsidePositionIds(M.players, ball, player.team, M.attackDir),
+    lineX: offsideLineX(M.players, ball, player.team, M.attackDir),
+    positions: new Map(M.players.filter((p) => p.team === player.team).map((p) => [p.id, p.x])),
   };
   strikeBall(ball, player, tx, ty, speed, lift, 0);
   M.passReceiver = null;
@@ -315,7 +345,7 @@ export function shootAt(M, player, aimY, power) {
   const speed = clamp(17 + power * 17 + (player.shoot - 75) * 0.12, 15, 38);
   const lift = clamp(power * power * 6.0 + dist * 0.04, 0.4, 7.0);
   const spin = (M.rng() - 0.5) * 0.24 * power;
-  ball.passInfo = { team: player.team, kind: 'shot', exempt: false, offsideIds: offsidePositionIds(M.players, ball, player.team, M.attackDir) };
+  ball.passInfo = { team: player.team, kind: 'shot', exempt: false, offsideIds: offsidePositionIds(M.players, ball, player.team, M.attackDir), lineX: offsideLineX(M.players, ball, player.team, M.attackDir) };
   strikeBall(ball, player, goal.x + M.attackDir[player.team] * 2, targetY, speed, lift, spin);
   M.passReceiver = null;
   M.passKind = 'shot';
@@ -329,6 +359,14 @@ export function shootAt(M, player, aimY, power) {
   M.stats.xg[player.team] = Math.round((M.stats.xg[player.team] + xg) * 100) / 100;
   ball.shotXg = xg;
   ball.shotBy = player;
+  ball.shotLineX = ball.passInfo.lineX;
+  ball.shotMargin = (player.x - ball.passInfo.lineX) * M.attackDir[player.team];
+  // Stats centre: every shot plotted where it was struck, sized by xG.
+  M.shotMap.push({
+    team: player.team, x: ball.x, y: ball.y, xg,
+    minute: matchMinute(M) + 1, outcome: onTarget ? 'saved' : 'off',
+    scorer: player.name,
+  });
   if (xg >= 0.32) {
     M.stats.bigChances[player.team]++;
     recordHighlight(M, 'chance', player.team, `${player.name} with a big chance (${xg.toFixed(2)} xG)`);
@@ -468,6 +506,28 @@ export function stageSetPiece(M, restart) {
       player.aiTarget = setPieceSpot(player, restart, M.attackDir);
     }
   }
+  // The manager's designed routine: five attackers take the spots drawn up
+  // in the set-piece designer instead of the default positions.
+  if ((restart.kind === 'corner' || restart.kind === 'freekick') &&
+      restart.team === M.userTeam && M.setPieceDesign &&
+      M.setPieceDesign[restart.kind]) {
+    const design = M.setPieceDesign[restart.kind];
+    const dir = M.attackDir[restart.team];
+    const mirror = restart.kind === 'corner' ? Math.sign(restart.y || 1) : 1;
+    const attackers = M.players
+      .filter((p) => p.team === restart.team && !p.sentOff && p.role !== 'GK' &&
+        (!taker || p.id !== taker.id))
+      .sort((a, b) => (b.role === 'FWD') - (a.role === 'FWD') || b.shoot - a.shoot)
+      .slice(0, design.spots.length);
+    attackers.forEach((player, i) => {
+      const spot = design.spots[i];
+      player.aiTarget = {
+        x: dir * (PITCH.halfLength - spot.dx),
+        y: clamp(spot.y * mirror, -PITCH.halfWidth + 2, PITCH.halfWidth - 2),
+      };
+    });
+    M.setPiece.routine = design.routine;
+  }
   const label = RESTART_LABELS[restart.kind] || 'RESTART';
   showBanner(M, label, `${M.teamDefs[restart.team].name} ball`, restart.kind === 'penalty' ? 2.4 : 1.5);
   if (restart.kind === 'corner') say(M, pick(M, 'corner'));
@@ -531,9 +591,121 @@ function deliverSetPiece(M) {
 
 // ---- Goals, halves and full time -----------------------------------------
 
+// Mark the most recent shot by a team with its final outcome, for the
+// stats-centre shot map.
+export function markShotOutcome(M, team, outcome) {
+  for (let i = M.shotMap.length - 1; i >= 0; i--) {
+    if (M.shotMap[i].team === team) {
+      M.shotMap[i].outcome = outcome;
+      return M.shotMap[i];
+    }
+  }
+  return null;
+}
+
+// A goal has crossed the line. Tight calls go to the VAR-style review
+// first: a marginal onside reception is checked and stands; a delayed
+// offside flag is checked and the goal is chalked off. Everything else is
+// given straight away, as football should be.
 function onGoal(M, side) {
   const scoringTeam = M.attackDir[0] === side ? 0 : 1;
+  const scorer = M.ball.lastKicker && M.ball.lastKicker.team === scoringTeam
+    ? M.ball.lastKicker
+    : M.players.find((p) => p.team === scoringTeam && p.role === 'FWD');
+  const now = M.halfElapsed + (M.half === 2 ? M.halfSeconds : 0);
+  if (M.pendingOffside && M.pendingOffside.team === scoringTeam &&
+      now <= M.pendingOffside.expires) {
+    M.varChecks++;
+    M.varCheck = {
+      decision: 'disallowed',
+      reason: `${M.pendingOffside.playerName} was ${(M.pendingOffside.margin * 100).toFixed(0)}cm beyond the line`,
+      lineX: M.pendingOffside.lineX,
+      scorerName: scorer ? scorer.name : '',
+      team: scoringTeam,
+    };
+    M.pendingGoal = { side, scorerId: scorer ? scorer.id : null };
+    M.phase = 'var';
+    M.phaseT = 2.8;
+    M.ball.owner = null;
+    M.ball.vx *= 0.25;
+    M.ball.vy *= 0.25;
+    showBanner(M, 'VAR CHECK', 'Checking possible offside…', 2.8);
+    say(M, pick(M, 'var'));
+    playWhistle(1);
+    return;
+  }
+  // Broadcast VAR reviews most goals struck from the final third.
+  const shotCheck = M.ball.shotBy && M.ball.shotBy.team === scoringTeam &&
+    Math.abs(M.ball.shotBy.x) > 22 && M.rng() < 0.5;
+  if ((M.tightCall && M.tightCall.team === scoringTeam && now <= M.tightCall.expires) ||
+      shotCheck) {
+    if (!M.tightCall || M.tightCall.team !== scoringTeam || now > M.tightCall.expires) {
+      M.tightCall = {
+        playerId: scorer ? scorer.id : null,
+        playerName: scorer ? scorer.name : '',
+        team: scoringTeam,
+        lineX: M.ball.shotLineX,
+        margin: Math.min(0, M.ball.shotMargin),
+        expires: now + 1,
+      };
+    }
+    M.varChecks++;
+    M.varCheck = {
+      decision: 'stands',
+      reason: M.tightCall.margin > -5.5
+        ? `${M.tightCall.playerName} was onside by ${Math.max(1, Math.round(-M.tightCall.margin * 100))}cm — lines drawn, goal stands`
+        : `${M.tightCall.playerName} onside, no foul in the build-up — goal stands`,
+      lineX: M.tightCall.lineX,
+      scorerName: scorer.name,
+      team: scoringTeam,
+    };
+    M.pendingGoal = { side, scorerId: scorer.id };
+    M.phase = 'var';
+    M.phaseT = 2.8;
+    M.ball.owner = null;
+    M.ball.vx *= 0.25;
+    M.ball.vy *= 0.25;
+    showBanner(M, 'VAR CHECK', 'Checking possible offside…', 2.8);
+    say(M, pick(M, 'var'));
+    playWhistle(1);
+    return;
+  }
+  applyGoal(M, side);
+}
+
+// The VAR verdict lands: stands means the goal is applied in full;
+// disallowed means a free kick to the defence and a lot of explaining.
+function resolveVarCheck(M) {
+  const check = M.varCheck;
+  const pending = M.pendingGoal;
+  M.varCheck = null;
+  M.pendingGoal = null;
+  if (!check || !pending) {
+    M.phase = 'play';
+    return;
+  }
+  if (check.decision === 'stands') {
+    M.tightCall = null;
+    showBanner(M, 'GOAL STANDS', check.reason, 2.2);
+    recordHighlight(M, 'var', check.team, `VAR: goal stands — ${check.reason}`);
+    applyGoal(M, pending.side, check.lineX);
+    return;
+  }
+  const spot = M.pendingOffside || { x: 0, y: 0 };
+  M.pendingOffside = null;
+  M.stats.offsides[check.team]++;
+  markShotOutcome(M, check.team, 'off');
+  recordHighlight(M, 'var', check.team, `VAR: NO GOAL — ${check.reason}`);
+  say(M, `No goal! The review shows ${check.reason}. ${pick(M, 'varDisallowed')}`);
+  showBanner(M, 'NO GOAL', `Offside — ${check.reason}`, 2.6);
+  playWhistle(2);
+  stageSetPiece(M, { kind: 'freekick', team: 1 - check.team, x: spot.x, y: spot.y });
+}
+
+function applyGoal(M, side, varLineX) {
+  const scoringTeam = M.attackDir[0] === side ? 0 : 1;
   M.score[scoringTeam]++;
+  markShotOutcome(M, scoringTeam, 'goal');
   M.lastGoalTeam = scoringTeam;
   const scorer = M.ball.lastKicker && M.ball.lastKicker.team === scoringTeam
     ? M.ball.lastKicker
@@ -550,10 +722,12 @@ function onGoal(M, side) {
       M.score, matchMinute(M) + 1, M.stadium));
     recordHighlight(M, 'goal', scoringTeam,
       `GOAL ${scorer.name} — ${M.teamDefs[0].short} ${M.score[0]}–${M.score[1]} ${M.teamDefs[1].short}`);
-    // Freeze the last seconds of play as a replayable goal clip.
+    // Freeze the last seconds of play as a replayable goal clip; a VAR-
+    // checked goal keeps its offside line for the replay graphic.
     M.goalClips.push({
       scorer: scorer.name, team: scoringTeam, minute: matchMinute(M) + 1,
       frames: M.replayFrames.slice(-90),
+      lineX: varLineX !== undefined ? varLineX : null,
     });
     if (M.goalClips.length > 8) M.goalClips.shift();
   }
@@ -883,6 +1057,7 @@ function updatePossession(M, dt) {
     player.diveDir = Math.sign(ball.y - player.y) || 1;
     if (M.rng() < catchChance) {
       gatherBall(M, player);
+      markShotOutcome(M, 1 - player.team, 'saved');
       M.stats.saves[player.team]++;
       player.rating = clamp(player.rating + 0.35, 4.5, 10);
       if ((M.ball.shotXg || 0) >= 0.3) {
@@ -900,6 +1075,7 @@ function updatePossession(M, dt) {
       ball.lastTouchTeam = player.team;
       ball.passInfo = null;
       M.passKind = null;
+      markShotOutcome(M, 1 - player.team, 'saved');
       M.stats.saves[player.team]++;
       player.rating = clamp(player.rating + 0.3, 4.5, 10);
       say(M, `${player.name} beats it away! ${pick(M, 'save')}`);
@@ -912,15 +1088,39 @@ function updatePossession(M, dt) {
 
   const quality = trapQuality(player, ball, M.rng);
   if (quality === 'trap') {
-    // Offside: a team-mate who was beyond the line when the pass was struck.
+    // Offside, three ways. Clearly beyond the line: whistle, then an
+    // offside replay with the line drawn on. Marginally beyond: the flag
+    // stays down and VAR decides if it becomes a goal. Marginally onside:
+    // play on, but a goal from this move gets the full VAR check.
     if (ball.passInfo && !ball.passInfo.exempt && player.team === ball.passInfo.team &&
-        ball.passInfo.offsideIds.has(player.id) && M.phase === 'play') {
-      M.stats.offsides[player.team]++;
-      playWhistle(1);
-      say(M, `Offside against ${player.name}. ${pick(M, 'offside')}`);
-      stageSetPiece(M, { kind: 'freekick', team: 1 - player.team, x: player.x, y: player.y });
-      showBanner(M, 'OFFSIDE', `${M.teamDefs[player.team].name} caught beyond the line`, 1.6);
-      return;
+        M.phase === 'play' && ball.passInfo.lineX !== undefined) {
+      const dir = M.attackDir[player.team];
+      const atPassX = ball.passInfo.positions && ball.passInfo.positions.has(player.id)
+        ? ball.passInfo.positions.get(player.id) : player.x;
+      const margin = (atPassX - ball.passInfo.lineX) * dir; // >0 = beyond the line when struck
+      const now = M.halfElapsed + (M.half === 2 ? M.halfSeconds : 0);
+      if (ball.passInfo.offsideIds.has(player.id) && margin > 0.45) {
+        M.stats.offsides[player.team]++;
+        playWhistle(1);
+        say(M, `Offside against ${player.name}. ${pick(M, 'offside')}`);
+        showBanner(M, 'OFFSIDE', `${M.teamDefs[player.team].name} caught beyond the line`, 1.6);
+        startOffsideReplay(M, player, ball.passInfo.lineX);
+        return;
+      }
+      if (ball.passInfo.offsideIds.has(player.id) && margin > 0) {
+        M.pendingOffside = {
+          team: player.team, playerId: player.id, playerName: player.name,
+          lineX: ball.passInfo.lineX, margin,
+          x: player.x, y: player.y, expires: now + 14,
+        };
+        say(M, `The flag stays down on ${player.name} — VAR will check if this becomes a goal.`);
+      } else if (margin > -4.5 && margin <= 0 && player.x * dir > 0) {
+        M.tightCall = {
+          playerId: player.id, playerName: player.name, team: player.team,
+          lineX: ball.passInfo.lineX, margin,
+          expires: now + 14,
+        };
+      }
     }
     if (ball.passInfo && player.team === ball.passInfo.team && ball.passInfo.kind !== 'shot') {
       M.stats.passesDone[player.team]++;
@@ -1042,6 +1242,34 @@ function recordReplayFrame(M, dt) {
   if (M.replayFrames.length > 160) M.replayFrames.shift();
 }
 
+// Offside replay: roll the last seconds back in slow motion with the
+// offside line drawn across the pitch, then stage the free kick.
+export function startOffsideReplay(M, player, lineX) {
+  M.offsideReplay = {
+    lineX,
+    playerName: player.name,
+    team: player.team,
+    restart: { kind: 'freekick', team: 1 - player.team, x: player.x, y: player.y },
+  };
+  M.phase = 'offsideReplay';
+  M.phaseT = 0.6;
+  M.ball.owner = null;
+  const frames = M.replayFrames.slice(-24);
+  if (frames.length > 8) {
+    M.replay = {
+      clip: {
+        scorer: player.name, team: player.team, minute: matchMinute(M) + 1,
+        frames, kind: 'offside', lineX,
+      },
+      t: 0,
+      returnPhase: 'offsideReplay',
+    };
+    M.savedPositions = M.players.map((p) => ({ id: p.id, x: p.x, y: p.y, dir: p.dir }));
+    M.savedBall = { x: M.ball.x, y: M.ball.y, z: M.ball.z };
+  }
+  recordHighlight(M, 'offside', player.team, `Offside: ${player.name} beyond the line`);
+}
+
 export function startGoalReplay(M, clipIndex) {
   const clip = M.goalClips[clipIndex ?? M.goalClips.length - 1];
   if (!clip || !clip.frames.length) return false;
@@ -1150,6 +1378,24 @@ export function updateMatch(M, dt) {
     }
     return;
   }
+  if (M.phase === 'var') {
+    // The review: players mill around, the graphic does the talking.
+    M.phaseT -= dt;
+    stepBall(M.ball, dt, M.weather);
+    walkToAnchors(M, dt);
+    if (M.phaseT <= 0) resolveVarCheck(M);
+    return;
+  }
+  if (M.phase === 'offsideReplay') {
+    M.phaseT -= dt;
+    if (!M.replay && M.phaseT <= 0.4) {
+      const restart = M.offsideReplay ? M.offsideReplay.restart : null;
+      M.offsideReplay = null;
+      if (restart) stageSetPiece(M, restart);
+      else M.phase = 'play';
+    }
+    return;
+  }
   if (M.phase === 'kickoff' || M.phase === 'setpiece') {
     M.phaseT -= dt;
     for (const player of M.players) {
@@ -1185,6 +1431,22 @@ export function updateMatch(M, dt) {
   M.halfElapsed += dt;
   M.skillCooldown = Math.max(0, M.skillCooldown - dt);
   recordReplayFrame(M, dt);
+  sampleStatsCentre(M, dt);
+  // Delayed offside flag: no goal came of it, so the whistle goes now.
+  if (M.pendingOffside) {
+    const now = M.halfElapsed + (M.half === 2 ? M.halfSeconds : 0);
+    const lostBall = M.ball.owner && M.ball.owner.team !== M.pendingOffside.team;
+    if (now > M.pendingOffside.expires || lostBall) {
+      const pending = M.pendingOffside;
+      M.pendingOffside = null;
+      M.stats.offsides[pending.team]++;
+      playWhistle(1);
+      say(M, `And now the flag goes up against ${pending.playerName} — offside, as the review confirms.`);
+      showBanner(M, 'OFFSIDE', `${M.teamDefs[pending.team].name} caught beyond the line`, 1.6);
+      stageSetPiece(M, { kind: 'freekick', team: 1 - pending.team, x: pending.x, y: pending.y });
+      return;
+    }
+  }
   if (!M.demoMode && input.subPressed()) makeSubstitution(M, M.userTeam);
   // The AI manager freshens legs late on; in demo mode both sides do.
   M.autoSubT = (M.autoSubT || 0) + dt;
@@ -1220,6 +1482,7 @@ export function updateMatch(M, dt) {
   if (frameHit === 'post') {
     playPostClang();
     if (M.ball.lastKicker) {
+      markShotOutcome(M, M.ball.lastKicker.team, 'post');
       M.stats.woodwork[M.ball.lastKicker.team]++;
       recordHighlight(M, 'post', M.ball.lastKicker.team, `${M.ball.lastKicker.name} hits the woodwork`);
     }
@@ -1255,6 +1518,27 @@ export function updateMatch(M, dt) {
   }
 }
 
+// Stats-centre sampling: possession heatmap cells and the momentum graph,
+// fed a few times a second while the ball is live.
+function sampleStatsCentre(M, dt) {
+  M.sampleT += dt;
+  if (M.sampleT < 0.4) return;
+  M.sampleT = 0;
+  const owner = M.ball.owner;
+  if (owner) {
+    const col = clamp(Math.floor(((M.ball.x + PITCH.halfLength) / (PITCH.halfLength * 2)) * HEAT_COLS), 0, HEAT_COLS - 1);
+    const row = clamp(Math.floor(((M.ball.y + PITCH.halfWidth) / (PITCH.halfWidth * 2)) * HEAT_ROWS), 0, HEAT_ROWS - 1);
+    M.heat[owner.team][row][col]++;
+  }
+  const minute = matchMinute(M) + 1;
+  const last = M.momentumHistory[M.momentumHistory.length - 1];
+  if (!last || last.minute !== minute) {
+    M.momentumHistory.push({ minute, value: +M.momentum.toFixed(3) });
+  } else {
+    last.value = +M.momentum.toFixed(3);
+  }
+}
+
 function walkToAnchors(M, dt) {
   for (const player of M.players) {
     if (player.sentOff) continue;
@@ -1280,6 +1564,10 @@ export function matchSummary(M) {
     highlights: M.highlights.map((h) => `${h.minute}' ${h.text}`),
     goalClips: M.goalClips.length,
     momentum: +M.momentum.toFixed(2),
+    shotMap: M.shotMap.map((s) => ({ ...s })),
+    heatSamples: M.heat.map((grid) => grid.flat().reduce((a, b) => a + b, 0)),
+    momentumPoints: M.momentumHistory.length,
+    varChecks: M.varChecks,
     motm: (() => { const m = manOfTheMatch(M); return m ? `${m.name} ${m.rating.toFixed(1)}` : null; })(),
   };
 }

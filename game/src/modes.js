@@ -1,10 +1,12 @@
 // modes.js — competitions beyond the friendly: the 16-club Verdant Cup
-// knockout (four rounds), the 16-club league (15 rounds), six comeback
-// scenarios and the penalty shootout. Your ties are played on the pitch;
-// the other fixtures are simulated from club ratings with named scorers so
-// the bracket, table and golden-boot race move around you.
+// knockout, the Continental Cup (16 clubs, groups then knockouts), the
+// World Tournament (all 32 clubs, eight groups to the final), the
+// 16-club divisional league (15 rounds), six comeback scenarios and the
+// penalty shootout. Your ties are played on the pitch; the other fixtures
+// are simulated from club ratings with named scorers so the bracket, table
+// and golden-boot race move around you.
 
-import { TEAMS, clamp } from './config.js';
+import { TEAMS, clamp, divisionMembers } from './config.js';
 import { teamOverall } from './teams.js';
 import { clubRoster } from './players.js';
 
@@ -84,32 +86,57 @@ export function resultWinner(result) {
   return null;
 }
 
-// ---- Verdant Cup: sixteen clubs, four rounds ------------------------------
+// ---- Knockout brackets (Verdant Cup, and the tail of the group cups) -----
 
 export const CUP_ROUND_NAMES = ['Round of 16', 'Quarter-final', 'Semi-final', 'THE FINAL'];
 
-export function createCup(userTeamIndex, rng) {
-  const others = TEAMS.map((_, i) => i).filter((i) => i !== userTeamIndex);
-  for (let i = others.length - 1; i > 0; i--) {
+function bracketRoundNames(tieCount) {
+  if (tieCount >= 16) return ['Round of 32', ...CUP_ROUND_NAMES];
+  if (tieCount >= 8) return [...CUP_ROUND_NAMES];
+  if (tieCount >= 4) return ['Quarter-final', 'Semi-final', 'THE FINAL'];
+  if (tieCount >= 2) return ['Semi-final', 'THE FINAL'];
+  return ['THE FINAL'];
+}
+
+function shuffledCopy(rng, list) {
+  const copy = [...list];
+  for (let i = copy.length - 1; i > 0; i--) {
     const j = Math.floor(rng() * (i + 1));
-    [others[i], others[j]] = [others[j], others[i]];
+    [copy[i], copy[j]] = [copy[j], copy[i]];
   }
+  return copy;
+}
+
+// A straight knockout bracket over `entrants` (a power of two). The Verdant
+// Cup draws the sixteen Division One clubs; a Division Two manager's club
+// is invited in place of the weakest top-flight side, so every club can
+// enter. The user's club is seeded into the first tie.
+export function createCup(userTeamIndex, rng, entrants) {
+  let field = entrants ? [...entrants] : divisionMembers(1);
+  if (!field.includes(userTeamIndex)) {
+    const weakest = [...field].sort((a, b) => teamOverall(TEAMS[a]) - teamOverall(TEAMS[b]))[0];
+    field = field.map((index) => (index === weakest ? userTeamIndex : index));
+  }
+  const others = shuffledCopy(rng, field.filter((i) => i !== userTeamIndex));
   const seeds = [userTeamIndex, ...others];
-  const roundOf16 = [];
-  for (let i = 0; i < 16; i += 2) {
-    roundOf16.push({ home: seeds[i], away: seeds[i + 1], result: null });
+  const firstRound = [];
+  for (let i = 0; i < seeds.length; i += 2) {
+    firstRound.push({ home: seeds[i], away: seeds[i + 1], result: null });
   }
+  const roundNames = bracketRoundNames(firstRound.length);
   return {
     userTeamIndex,
-    round: 0, // 0 R16, 1 QF, 2 SF, 3 Final, 4 done
-    rounds: [roundOf16, [], [], []],
+    entrants: field,
+    round: 0,
+    roundNames,
+    rounds: roundNames.map((_, i) => (i === 0 ? firstRound : [])),
     champion: null,
     eliminated: false,
   };
 }
 
 export function cupUserTie(cup) {
-  if (cup.round > 3) return null;
+  if (cup.round >= cup.roundNames.length) return null;
   return cup.rounds[cup.round].find(
     (tie) => (tie.home === cup.userTeamIndex || tie.away === cup.userTeamIndex) && !tie.result,
   ) || null;
@@ -129,9 +156,9 @@ export function advanceCup(cup, userResult, rng) {
   }
   const winners = ties.map((tie) => resultWinner(tie.result));
   if (!winners.includes(cup.userTeamIndex)) cup.eliminated = true;
-  if (cup.round === 3) {
+  if (cup.round === cup.roundNames.length - 1) {
     cup.champion = winners[0];
-    cup.round = 4;
+    cup.round = cup.roundNames.length;
     return cup;
   }
   const next = [];
@@ -145,15 +172,15 @@ export function advanceCup(cup, userResult, rng) {
 
 // If the user is out, play the remaining rounds out so a champion is crowned.
 export function finishCupWithoutUser(cup, rng) {
-  while (cup.round <= 3) {
+  while (cup.round < cup.roundNames.length) {
     const ties = cup.rounds[cup.round];
     for (const tie of ties) {
       if (!tie.result) tie.result = simulateResult(tie.home, tie.away, rng, true);
     }
     const winners = ties.map((tie) => resultWinner(tie.result));
-    if (cup.round === 3) {
+    if (cup.round === cup.roundNames.length - 1) {
       cup.champion = winners[0];
-      cup.round = 4;
+      cup.round = cup.roundNames.length;
       break;
     }
     const next = [];
@@ -164,6 +191,149 @@ export function finishCupWithoutUser(cup, rng) {
     cup.rounds[cup.round] = next;
   }
   return cup;
+}
+
+// ---- Group tournaments: Continental Cup (16) and World Tournament (32) ----
+// Four-club groups, everyone plays everyone once, the top two advance into a
+// knockout bracket. Continental invites the eight strongest clubs from each
+// division; the World Tournament takes all thirty-two.
+
+export function continentalEntrants(userTeamIndex) {
+  const strongest = (division) => divisionMembers(division)
+    .sort((a, b) => teamOverall(TEAMS[b]) - teamOverall(TEAMS[a]))
+    .slice(0, 8);
+  let field = [...strongest(1), ...strongest(2)];
+  if (!field.includes(userTeamIndex)) {
+    const weakest = [...field].sort((a, b) => teamOverall(TEAMS[a]) - teamOverall(TEAMS[b]))[0];
+    field = field.map((index) => (index === weakest ? userTeamIndex : index));
+  }
+  return field;
+}
+
+export function createGroupTournament(kind, userTeamIndex, rng) {
+  const entrants = kind === 'world'
+    ? TEAMS.map((_, i) => i)
+    : continentalEntrants(userTeamIndex);
+  // Seed by strength, snake-drawn into groups so no group is a walkover;
+  // the user's club is swapped into Group A for a clear road on screen.
+  const seeded = [...entrants].sort((a, b) => teamOverall(TEAMS[b]) - teamOverall(TEAMS[a]));
+  const groupCount = entrants.length / 4;
+  const groups = Array.from({ length: groupCount }, () => []);
+  seeded.forEach((teamIndex, i) => {
+    const row = Math.floor(i / groupCount);
+    const col = row % 2 === 0 ? i % groupCount : groupCount - 1 - (i % groupCount);
+    groups[col].push(teamIndex);
+  });
+  const userGroup = groups.findIndex((group) => group.includes(userTeamIndex));
+  if (userGroup > 0) {
+    const swapWith = groups[0][groups[0].length - 1];
+    groups[0][groups[0].length - 1] = userTeamIndex;
+    groups[userGroup] = groups[userGroup].map((i) => (i === userTeamIndex ? swapWith : i));
+  }
+  void rng;
+  return {
+    kind, // 'continental' | 'world'
+    userTeamIndex,
+    entrants,
+    groups: groups.map((teams) => ({
+      teams,
+      fixtures: roundRobinFixtures(teams, false), // 3 rounds x 2 fixtures
+    })),
+    groupRound: 0, // 0..2 group rounds, 3 = groups done
+    stage: 'group', // group | knockout | done
+    bracket: null, // a cup-shaped knockout once the groups finish
+    champion: null,
+    eliminated: false,
+  };
+}
+
+export function groupTable(tournament, groupIndex) {
+  const group = tournament.groups[groupIndex];
+  return tableFromFixtures(group.fixtures, group.teams);
+}
+
+export function tournamentUserGroup(tournament) {
+  return tournament.groups.findIndex((group) => group.teams.includes(tournament.userTeamIndex));
+}
+
+export function tournamentUserFixture(tournament) {
+  if (tournament.stage !== 'group' || tournament.groupRound > 2) return null;
+  const group = tournament.groups[tournamentUserGroup(tournament)];
+  return group.fixtures[tournament.groupRound].find(
+    (f) => (f.home === tournament.userTeamIndex || f.away === tournament.userTeamIndex) && !f.result,
+  ) || null;
+}
+
+// Play one group round everywhere: your fixture from the pitch, the rest
+// simulated. After round three the top two in each group form the bracket:
+// group winners meet runners-up from the neighbouring group.
+export function advanceGroupRound(tournament, userResult, rng) {
+  for (const group of tournament.groups) {
+    for (const fixture of group.fixtures[tournament.groupRound]) {
+      if (fixture.result) continue;
+      if (userResult && (fixture.home === tournament.userTeamIndex || fixture.away === tournament.userTeamIndex)) {
+        fixture.result = userResult;
+      } else {
+        fixture.result = simulateResult(fixture.home, fixture.away, rng, false);
+      }
+    }
+  }
+  tournament.groupRound++;
+  if (tournament.groupRound < 3) return tournament;
+  const qualifiers = tournament.groups.map((_, gi) => groupTable(tournament, gi).slice(0, 2));
+  if (!qualifiers.flat().some((row) => row.index === tournament.userTeamIndex)) {
+    tournament.eliminated = true;
+  }
+  const ties = [];
+  for (let gi = 0; gi < qualifiers.length; gi += 2) {
+    ties.push({ home: qualifiers[gi][0].index, away: qualifiers[gi + 1][1].index, result: null });
+    ties.push({ home: qualifiers[gi + 1][0].index, away: qualifiers[gi][1].index, result: null });
+  }
+  // The user's tie first, so the bracket screen leads with it.
+  ties.sort((a, b) => {
+    const aUser = a.home === tournament.userTeamIndex || a.away === tournament.userTeamIndex ? 0 : 1;
+    const bUser = b.home === tournament.userTeamIndex || b.away === tournament.userTeamIndex ? 0 : 1;
+    return aUser - bUser;
+  });
+  const roundNames = bracketRoundNames(ties.length);
+  tournament.bracket = {
+    userTeamIndex: tournament.userTeamIndex,
+    round: 0,
+    roundNames,
+    rounds: roundNames.map((_, i) => (i === 0 ? ties : [])),
+    champion: null,
+    eliminated: tournament.eliminated,
+  };
+  tournament.stage = 'knockout';
+  return tournament;
+}
+
+export function tournamentUserTie(tournament) {
+  if (tournament.stage !== 'knockout' || !tournament.bracket) return null;
+  return cupUserTie(tournament.bracket);
+}
+
+export function advanceTournamentKnockout(tournament, userResult, rng) {
+  advanceCup(tournament.bracket, userResult, rng);
+  tournament.eliminated = tournament.bracket.eliminated;
+  if (tournament.bracket.champion !== null) {
+    tournament.champion = tournament.bracket.champion;
+    tournament.stage = 'done';
+  }
+  return tournament;
+}
+
+// Play the whole tournament out without the user (group exit or curiosity).
+export function finishTournamentWithoutUser(tournament, rng) {
+  while (tournament.stage === 'group') {
+    advanceGroupRound(tournament, null, rng);
+  }
+  if (tournament.bracket && tournament.bracket.champion === null) {
+    finishCupWithoutUser(tournament.bracket, rng);
+  }
+  tournament.champion = tournament.bracket ? tournament.bracket.champion : null;
+  tournament.stage = 'done';
+  return tournament;
 }
 
 // ---- League: fifteen rounds, everyone plays everyone once -----------------
@@ -196,9 +366,13 @@ export function roundRobinFixtures(teamIndexes, doubleRound) {
 
 export function createLeague(userTeamIndex, rng) {
   void rng;
-  const order = [userTeamIndex, ...TEAMS.map((_, i) => i).filter((i) => i !== userTeamIndex)];
+  // Your club's division: sixteen clubs, fifteen rounds, one champion.
+  const members = divisionMembers(TEAMS[userTeamIndex].division);
+  const order = [userTeamIndex, ...members.filter((i) => i !== userTeamIndex)];
   return {
     userTeamIndex,
+    members,
+    division: TEAMS[userTeamIndex].division,
     round: 0,
     fixtures: roundRobinFixtures(order, false), // 15 rounds x 8 fixtures
     finished: false,
@@ -226,20 +400,24 @@ export function advanceLeague(league, userResult, rng) {
   return league;
 }
 
-// League table from any fixture list (league mode and career share this).
-export function tableFromFixtures(fixtures) {
-  const rows = TEAMS.map((team, index) => ({
+// League table from any fixture list (league, career divisions and group
+// stages share this). `teamIndexes` limits the table to those clubs.
+export function tableFromFixtures(fixtures, teamIndexes) {
+  const members = teamIndexes || TEAMS.map((_, i) => i);
+  const rowsByIndex = new Map(members.map((index) => [index, {
     index,
-    team,
+    team: TEAMS[index],
     played: 0, won: 0, drawn: 0, lost: 0,
     goalsFor: 0, goalsAgainst: 0, points: 0, form: [],
-  }));
+  }]));
+  const rows = [...rowsByIndex.values()];
   for (const round of fixtures) {
     for (const fixture of round) {
       if (!fixture.result) continue;
       const { home, away, homeGoals, awayGoals } = fixture.result;
-      const homeRow = rows[home];
-      const awayRow = rows[away];
+      const homeRow = rowsByIndex.get(home);
+      const awayRow = rowsByIndex.get(away);
+      if (!homeRow || !awayRow) continue;
       homeRow.played++;
       awayRow.played++;
       homeRow.goalsFor += homeGoals;
@@ -269,7 +447,7 @@ export function tableFromFixtures(fixtures) {
 }
 
 export function leagueTable(league) {
-  return tableFromFixtures(league.fixtures);
+  return tableFromFixtures(league.fixtures, league.members);
 }
 
 // Golden-boot race from a fixture list's named scorers.

@@ -1,5 +1,5 @@
-// commentary.js — the broadcast booth: 176 original commentary lines
-// across 22 event kinds, plus a context builder that weaves in the scorer,
+// commentary.js — the broadcast booth: 201 original commentary lines
+// across 31 event kinds, plus a context builder that weaves in the scorer,
 // the minute, the score, the stadium and the weather. The ticker and the
 // highlight reel both speak from here.
 
@@ -229,6 +229,43 @@ export const COMMENTARY_BANKS = {
     'Three against two, the break is on!',
     'From their own box to the edge of the other in seconds!',
     'That is the danger of committing men forward!',
+  ],
+  var: [
+    'Hold on — the referee has a finger to his ear. VAR is checking this one.',
+    'The celebrations pause. The review room is drawing its lines.',
+    'Nobody move. The tightest of calls is under the microscope.',
+    'The big screen says CHECKING, and the whole ground holds its breath.',
+    'Lines on the screen, hearts in mouths — this is the modern game.',
+    'The referee waits for word from the review room…',
+  ],
+  varDisallowed: [
+    'The lines do not lie, however cruel they look.',
+    'Centimetres. Football can be a heartless game.',
+    'The away end erupts; the home end sinks into its seats.',
+    'Chalked off — the flag was right all along.',
+    'Agony. The goal that never was.',
+  ],
+  varStands: [
+    'The lines are drawn and the goal STANDS!',
+    'Onside by a whisker — the celebrations can restart!',
+    'Reviewed, measured, confirmed. What a moment!',
+    'The review room gives it, and the roof comes off again!',
+  ],
+  promotion: [
+    'Promotion parties will run long into the night!',
+    'Up they go — a season of graft rewarded!',
+    'The fans pour toward the pitch; this club is going up!',
+    'Division One football next season. Pinch yourselves!',
+  ],
+  relegation: [
+    'Relegation confirmed, and the away end falls silent.',
+    'Down they go — a long season ends in tears.',
+    'The trapdoor opens. Rebuilding starts tomorrow.',
+  ],
+  academy: [
+    'An academy graduate steps into the light!',
+    'One of their own — the youth system delivers again!',
+    'The crowd loves a homegrown hero!',
   ],
 };
 

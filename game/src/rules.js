@@ -55,6 +55,19 @@ export function offsidePositionIds(players, ball, team, attackDir) {
   return ids;
 }
 
+// The offside line itself, in world x, for VAR checks and offside replays:
+// the second-last opponent (or the ball, whichever is nearer the goal the
+// attacking team is shooting at).
+export function offsideLineX(players, ball, team, attackDir) {
+  const dir = attackDir[team];
+  const opponents = players
+    .filter((p) => p.team !== team && !p.sentOff)
+    .map((p) => p.x * dir)
+    .sort((a, b) => b - a);
+  const secondLast = opponents.length > 1 ? opponents[1] : PITCH.halfLength;
+  return Math.max(secondLast, ball.x * dir) * dir;
+}
+
 export function isInPenaltyBox(x, y, side) {
   return Math.abs(x) > PITCH.halfLength - PITCH.boxDepth &&
     Math.sign(x) === side &&

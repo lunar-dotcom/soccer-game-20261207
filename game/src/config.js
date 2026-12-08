@@ -1,7 +1,9 @@
-// config.js — pitch geometry, screen layout, the sixteen fictional clubs with
+// config.js — pitch geometry, screen layout, the thirty-two fictional clubs
+// (two divisions of sixteen, promotion and relegation between them) with
 // their stadiums, difficulties, weathers, name pools and sponsors.
 // Verdant Cup Soccer: an original 11v11 arcade football game with a full
-// manager career. All names, clubs, stadiums and sponsors are invented.
+// five-season manager career. All names, clubs, stadiums and sponsors are
+// invented.
 
 export const VIEW = { width: 1280, height: 720 };
 
@@ -77,11 +79,13 @@ export function makeRng(seed) {
   };
 }
 
-// Sixteen invented clubs. Ratings are 60..95: pace, shooting, passing,
-// defending, goalkeeping. `kit` colours the shirt, `trim` the accent,
-// `pattern` is how the shirt is painted. Every club owns a named stadium
-// (capacity, roof, pitch tint) and a career-mode starting budget in
-// millions of "crowns", the game's invented currency.
+// Thirty-two invented clubs: Division One (the first sixteen) and Division
+// Two (the next sixteen), three up and three down each career season.
+// Ratings are 60..95: pace, shooting, passing, defending, goalkeeping.
+// `kit` colours the shirt, `trim` the accent, `pattern` is how the shirt is
+// painted. Every club owns a named stadium (capacity, roof, pitch tint) and
+// a career-mode starting budget in millions of "crowns", the game's
+// invented currency.
 export const TEAMS = [
   {
     id: 'verdant', name: 'Verdant Rovers', short: 'VER', city: 'Verdant', formation: '4-3-3',
@@ -195,10 +199,137 @@ export const TEAMS = [
     stadium: 'Galeforce Stadium', capacity: 35600, roof: 'open', pitchTint: '#39ad60',
     budget: 32, style: 'counter', founded: 1962,
   },
+  // ---- Division Two: sixteen more invented clubs chasing promotion -------
+  {
+    id: 'kestrel', name: 'Kestrel Athletic', short: 'KES', city: 'Kestrel', formation: '4-4-2', division: 2,
+    kit: '#7ec8e3', trim: '#ffffff', shorts: '#14425e', pattern: 'stripes',
+    ratings: { pace: 78, shoot: 72, pass: 74, defend: 71, keeper: 72 }, motto: 'Hover, then strike',
+    stadium: 'Kestrel Park', capacity: 14200, roof: 'open', pitchTint: '#319a52',
+    budget: 11, style: 'counter', founded: 1941,
+  },
+  {
+    id: 'ironbridge', name: 'Ironbridge FC', short: 'IRB', city: 'Ironbridge', formation: '4-1-4-1', division: 2,
+    kit: '#9c4a1f', trim: '#1c1c1c', shorts: '#1c1c1c', pattern: 'solid',
+    ratings: { pace: 71, shoot: 73, pass: 70, defend: 77, keeper: 75 }, motto: 'Span the river',
+    stadium: 'The Ironbridge Ground', capacity: 16800, roof: 'open', pitchTint: '#2c8f4c',
+    budget: 13, style: 'defensive', founded: 1903,
+  },
+  {
+    id: 'larkspur', name: 'Larkspur Town', short: 'LAR', city: 'Larkspur', formation: '4-3-3', division: 2,
+    kit: '#b388d9', trim: '#ffffff', shorts: '#3d2560', pattern: 'halves',
+    ratings: { pace: 76, shoot: 71, pass: 77, defend: 68, keeper: 69 }, motto: 'Sing at dawn',
+    stadium: 'Larkspur Lane', capacity: 11400, roof: 'open', pitchTint: '#36a45b',
+    budget: 8, style: 'possession', founded: 1958,
+  },
+  {
+    id: 'copperfield', name: 'Copperfield United', short: 'COP', city: 'Copperfield', formation: '4-2-3-1', division: 2,
+    kit: '#b87333', trim: '#0f4c4c', shorts: '#0f4c4c', pattern: 'sash',
+    ratings: { pace: 77, shoot: 76, pass: 75, defend: 73, keeper: 74 }, motto: 'Dig deep, shine bright',
+    stadium: 'Copperfield Arena', capacity: 18300, roof: 'partial', pitchTint: '#2f9c54',
+    budget: 16, style: 'balanced', founded: 1927,
+  },
+  {
+    id: 'bramble', name: 'Bramble Rovers', short: 'BRA', city: 'Bramble', formation: '3-5-2', division: 2,
+    kit: '#2d5a3d', trim: '#f3ead3', shorts: '#f3ead3', pattern: 'hoops',
+    ratings: { pace: 73, shoot: 70, pass: 72, defend: 75, keeper: 73 }, motto: 'Thorns and all',
+    stadium: 'Bramblewood', capacity: 12600, roof: 'open', pitchTint: '#2a9450',
+    budget: 9, style: 'pressing', founded: 1936,
+  },
+  {
+    id: 'saltmarsh', name: 'Saltmarsh City', short: 'SAL', city: 'Saltmarsh', formation: '4-4-2', division: 2,
+    kit: '#d9c08a', trim: '#1d3557', shorts: '#1d3557', pattern: 'stripes',
+    ratings: { pace: 75, shoot: 74, pass: 73, defend: 72, keeper: 71 }, motto: 'Tide in, tide out',
+    stadium: 'Saltmarsh Stadium', capacity: 15100, roof: 'open', pitchTint: '#34a159',
+    budget: 12, style: 'direct', founded: 1949,
+  },
+  {
+    id: 'falcon', name: 'Falcon Ridge', short: 'FAL', city: 'Falcon Ridge', formation: '4-3-3', division: 2,
+    kit: '#a41623', trim: '#c9ced6', shorts: '#2b2d42', pattern: 'solid',
+    ratings: { pace: 82, shoot: 77, pass: 72, defend: 70, keeper: 70 }, motto: 'Stoop from the sky',
+    stadium: 'Ridgeview Park', capacity: 17900, roof: 'partial', pitchTint: '#2e9a53',
+    budget: 15, style: 'counter', founded: 1968,
+  },
+  {
+    id: 'mossgate', name: 'Mossgate Wanderers', short: 'MOS', city: 'Mossgate', formation: '5-3-2', division: 2,
+    kit: '#6a994e', trim: '#5f4632', shorts: '#386641', pattern: 'halves',
+    ratings: { pace: 70, shoot: 69, pass: 74, defend: 76, keeper: 76 }, motto: 'Slow roots, strong walls',
+    stadium: 'Mossgate Field', capacity: 10800, roof: 'open', pitchTint: '#2b9250',
+    budget: 7, style: 'defensive', founded: 1911,
+  },
+  {
+    id: 'pearl', name: 'Pearl Coast', short: 'PEA', city: 'Pearl Coast', formation: '4-2-3-1', division: 2,
+    kit: '#f1faee', trim: '#2a9d8f', shorts: '#264653', pattern: 'sash',
+    ratings: { pace: 79, shoot: 75, pass: 78, defend: 71, keeper: 72 }, motto: 'Beauty under pressure',
+    stadium: 'Pearl Coast Arena', capacity: 19600, roof: 'partial', pitchTint: '#37a95e',
+    budget: 17, style: 'possession', founded: 1974,
+  },
+  {
+    id: 'thistledown', name: 'Thistledown FC', short: 'THI', city: 'Thistledown', formation: '3-4-3', division: 2,
+    kit: '#6d597a', trim: '#d8d8d8', shorts: '#35243f', pattern: 'hoops',
+    ratings: { pace: 78, shoot: 74, pass: 71, defend: 69, keeper: 68 }, motto: 'Light as seed, hard to hold',
+    stadium: 'Thistledown Park', capacity: 13300, roof: 'open', pitchTint: '#319e56',
+    budget: 10, style: 'attacking', founded: 1981,
+  },
+  {
+    id: 'ashgrove', name: 'Ashgrove Town', short: 'ASH', city: 'Ashgrove', formation: '4-4-2', division: 2,
+    kit: '#8d99ae', trim: '#ef8354', shorts: '#2b2d42', pattern: 'stripes',
+    ratings: { pace: 74, shoot: 72, pass: 73, defend: 74, keeper: 74 }, motto: 'From ash, a grove',
+    stadium: 'Ashgrove Ground', capacity: 12100, roof: 'open', pitchTint: '#2d9753',
+    budget: 9, style: 'balanced', founded: 1922,
+  },
+  {
+    id: 'bluebell', name: 'Bluebell United', short: 'BLU', city: 'Bluebell', formation: '4-3-1-2', division: 2,
+    kit: '#4361ee', trim: '#ffffff', shorts: '#ffffff', pattern: 'solid',
+    ratings: { pace: 76, shoot: 73, pass: 76, defend: 70, keeper: 71 }, motto: 'Spring is coming',
+    stadium: 'Bluebell Meadow', capacity: 14700, roof: 'open', pitchTint: '#35a35b',
+    budget: 12, style: 'possession', founded: 1953,
+  },
+  {
+    id: 'flint', name: 'Flint Town', short: 'FLI', city: 'Flint', formation: '4-1-4-1', division: 2,
+    kit: '#22223b', trim: '#b5e048', shorts: '#22223b', pattern: 'sash',
+    ratings: { pace: 75, shoot: 71, pass: 70, defend: 78, keeper: 77 }, motto: 'Strike a spark',
+    stadium: 'Flintworks Stadium', capacity: 16200, roof: 'open', pitchTint: '#29904d',
+    budget: 13, style: 'pressing', founded: 1899,
+  },
+  {
+    id: 'lantern', name: 'Lantern City', short: 'LAN', city: 'Lantern', formation: '4-3-3', division: 2,
+    kit: '#ffb703', trim: '#212529', shorts: '#212529', pattern: 'hoops',
+    ratings: { pace: 80, shoot: 76, pass: 74, defend: 69, keeper: 69 }, motto: 'Light the way home',
+    stadium: 'Lantern Park', capacity: 15800, roof: 'partial', pitchTint: '#33a257',
+    budget: 14, style: 'attacking', founded: 1965,
+  },
+  {
+    id: 'rowan', name: 'Rowan Vale', short: 'ROW', city: 'Rowan Vale', formation: '3-5-2', division: 2,
+    kit: '#9d0208', trim: '#faedcd', shorts: '#370617', pattern: 'halves',
+    ratings: { pace: 73, shoot: 74, pass: 72, defend: 73, keeper: 72 }, motto: 'Berries in the frost',
+    stadium: 'Rowan Vale Ground', capacity: 11900, roof: 'open', pitchTint: '#2c9551',
+    budget: 10, style: 'direct', founded: 1931,
+  },
+  {
+    id: 'glacier', name: 'Glacier South', short: 'GLA', city: 'Glacier South', formation: '5-3-2', division: 2,
+    kit: '#eaf6fb', trim: '#1b4965', shorts: '#1b4965', pattern: 'stripes',
+    ratings: { pace: 72, shoot: 73, pass: 75, defend: 79, keeper: 80 }, motto: 'Slow ice, deep water',
+    stadium: 'The Glacier Dome', capacity: 21400, roof: 'dome', pitchTint: '#2a9d8f',
+    budget: 18, style: 'defensive', founded: 1988,
+  },
 ];
 
-// Invented player-name pools: 60 first names x 60 surnames, mixed per club so
-// all 288 squad players read like people and no two team-mates share a name.
+// The first sixteen clubs start in Division One; career seasons move clubs
+// between divisions from there.
+TEAMS.forEach((team, index) => {
+  if (team.division === undefined) team.division = index < 16 ? 1 : 2;
+});
+
+export const DIVISION_NAMES = { 1: 'Division One', 2: 'Division Two' };
+
+// Club indexes that start a career in each division.
+export function divisionMembers(division) {
+  return TEAMS.map((team, index) => (team.division === division ? index : -1))
+    .filter((index) => index >= 0);
+}
+
+// Invented player-name pools: 80 first names x 80 surnames, mixed per club so
+// all 576 squad players read like people and no two team-mates share a name.
 export const FIRST_NAMES = [
   'Ada', 'Bram', 'Cleo', 'Dario', 'Esme', 'Felix', 'Gaia', 'Hugo', 'Ines', 'Jonas',
   'Kira', 'Leo', 'Mina', 'Nils', 'Odette', 'Pavel', 'Rhea', 'Silas', 'Tara', 'Umar',
@@ -206,6 +337,8 @@ export const FIRST_NAMES = [
   'Goran', 'Hana', 'Ilya', 'Juno', 'Kaspar', 'Lena', 'Milo', 'Nadia', 'Oskar', 'Priya',
   'Quentin', 'Rosa', 'Sten', 'Tomas', 'Uma', 'Viktor', 'Willa', 'Xander', 'Yara', 'Zeke',
   'Alba', 'Boris', 'Celia', 'Dmitri', 'Elin', 'Farid', 'Greta', 'Hassan', 'Ingrid', 'Jasper',
+  'Kofi', 'Lina', 'Mateo', 'Noor', 'Owen', 'Paloma', 'Rune', 'Sana', 'Teo', 'Ula',
+  'Vasco', 'Wendell', 'Xiomara', 'Yannick', 'Zainab', 'Anders', 'Beatriz', 'Cedric', 'Dalia', 'Eamon',
 ];
 export const LAST_NAMES = [
   'Alder', 'Banks', 'Costa', 'Drummond', 'Ellery', 'Farrow', 'Grange', 'Holloway',
@@ -215,7 +348,9 @@ export const LAST_NAMES = [
   'Haldane', 'Ironwood', 'Jardine', 'Kovac', 'Lindqvist', 'Maren', 'Novak', 'Orellana',
   'Petrov', 'Quintero', 'Ravensworth', 'Sorensen', 'Tavares', 'Ullman', 'Vasquez', 'Winterbourne',
   'Yilmaz', 'Zielinski', 'Amberley', 'Blackwood', 'Calloway', 'Delacroix', 'Ellison', 'Fairbanks',
-  'Grimaldi', 'Haverford', 'Iskander', 'Jessamine',
+  'Grimaldi', 'Haverford', 'Iskander', 'Jessamine', 'Kellerman', 'Lombardi', 'Merrick', 'Nightingale',
+  'Okafor', 'Pemberton', 'Quackenbush', 'Rothwell', 'Silverman', 'Thistledown', 'Underwood', 'Vanderpool',
+  'Wexford', 'Yardley', 'Zabriskie', 'Hollis', 'Marlowe', 'Ostrander', 'Pellinore', 'Ravenscar',
 ];
 
 // Five AI difficulty tiers, from a gentle kickabout to a ruthless press.
@@ -249,20 +384,24 @@ export const MATCH_LENGTHS = [
   { id: 'marathon', label: 'Marathon · 5 min halves', halfSeconds: 300 },
 ];
 
-// Sixteen fictional pitch-side sponsors painted on the ad boards.
+// Twenty-four fictional pitch-side sponsors painted on the ad boards.
 export const SPONSORS = [
   'VERDANT CUP', 'LUMEN TEA', 'ORBITAL BIKES', 'PINE & CO', 'NORTHLIGHT',
   'KITE AIR', 'MOSS COLA', 'TIDAL BANK', 'EMBER GRILL', 'AURORA RAIL',
   'ZEPHYR SAILS', 'GRANITE MUTUAL', 'MARIGOLD FARMS', 'OBSIDIAN WATCHES',
-  'TEMPEST ENERGY', 'WILLOW HOTELS',
+  'TEMPEST ENERGY', 'WILLOW HOTELS', 'KESTREL POST', 'IRONBRIDGE STEEL',
+  'PEARL COAST FERRIES', 'LANTERN LAMPS', 'GLACIER WATER', 'BLUEBELL DAIRY',
+  'COPPERFIELD MINES', 'FALCON RIDGE SKI',
 ];
 
-// Six game modes, in menu order.
+// Eight game modes, in menu order.
 export const GAME_MODES = [
-  { id: 'friendly', label: 'Friendly Match', blurb: 'Pick both clubs and kick off' },
+  { id: 'friendly', label: 'Friendly Match', blurb: 'Pick any two of 32 clubs and kick off' },
   { id: 'cup', label: 'Verdant Cup', blurb: '16-club knockout, four rounds to glory' },
-  { id: 'league', label: 'League Season', blurb: '16 clubs, 15 rounds, one champion' },
-  { id: 'career', label: 'Manager Career', blurb: '30-round season: budget, transfers, injuries' },
+  { id: 'continental', label: 'Continental Cup', blurb: '16 clubs: groups, then knockouts' },
+  { id: 'world', label: 'World Tournament', blurb: 'All 32 clubs: 8 groups to the final' },
+  { id: 'league', label: 'League Season', blurb: 'Division One, 15 rounds, one champion' },
+  { id: 'career', label: 'Manager Career', blurb: '5 seasons, 2 divisions, academy & scouting' },
   { id: 'shootout', label: 'Penalty Shootout', blurb: 'Five kicks each, sudden death after' },
   { id: 'scenarios', label: 'Comeback Scenarios', blurb: 'Six famous nights to rewrite' },
 ];
