@@ -1,6 +1,6 @@
 // render.js — painting the ground: thirty-two stadiums (roof, capacity
 // crowd, pitch tint), striped pitch and markings, ad boards, goals with
-// nets, animated players, the ball, eight weathers of light and air, and
+// nets, animated players, the ball, ten weathers plus futsal court and beach sand, and
 // the offside line drawn over VAR checks and replays.
 
 import {
@@ -58,10 +58,17 @@ export function drawStadium(ctx, M, time) {
     sky.addColorStop(0, '#0a1626');
     sky.addColorStop(0.4, '#10233a');
     sky.addColorStop(1, '#08130d');
-  } else if (weather === 'rain' || weather === 'storm') {
-    sky.addColorStop(0, weather === 'storm' ? '#1d2733' : '#33424e');
+  } else if (weather === 'rain' || weather === 'storm' || weather === 'monsoon') {
+    sky.addColorStop(0, weather === 'rain' ? '#33424e' : '#1d2733');
     sky.addColorStop(1, '#16211c');
-  } else if (weather === 'snow') {
+  } else if (weather === 'futsal') {
+    sky.addColorStop(0, '#1a2f45');
+    sky.addColorStop(1, '#0d1b29');
+  } else if (weather === 'beach') {
+    sky.addColorStop(0, '#8fd8f2');
+    sky.addColorStop(0.45, '#cdeffd');
+    sky.addColorStop(1, '#f2d492');
+  } else if (weather === 'snow' || weather === 'hail') {
     sky.addColorStop(0, '#b9c9d4');
     sky.addColorStop(1, '#5d7268');
   } else if (weather === 'heat') {
@@ -127,7 +134,7 @@ function drawCrowd(ctx, M, time) {
     ctx.fill();
   }
   // Floodlight pylons.
-  if (['night', 'rain', 'storm', 'snow'].includes(M.weather.id)) {
+  if (['night', 'rain', 'storm', 'snow', 'hail', 'monsoon', 'futsal'].includes(M.weather.id)) {
     for (const fx of [46, VIEW.width - 46]) {
       ctx.fillStyle = '#1b2733';
       ctx.fillRect(fx - 3, 58, 6, 46);
@@ -207,20 +214,26 @@ function drawPitch(ctx, M) {
   const top = SCREEN.pitchTop - 8;
   const bottom = SCREEN.pitchBottom + 2;
   // Apron of darker grass around the playing surface.
-  ctx.fillStyle = weather === 'night' ? '#14532d' : '#1e6b38';
+  ctx.fillStyle = weather === 'beach' ? '#e3c07f'
+    : weather === 'futsal' ? '#7a4a21'
+      : weather === 'night' ? '#14532d' : '#1e6b38';
   ctx.fillRect(left - 26, top - 4, right - left + 52, bottom - top + 8);
   // Mowing stripes.
   const stripes = 14;
   const stripeW = (SCREEN.pitchRight - SCREEN.pitchLeft) / stripes;
   for (let i = 0; i < stripes; i++) {
     const light = i % 2 === 0;
-    ctx.fillStyle = weather === 'snow'
-      ? (light ? '#cfe3d8' : '#bcd4c6')
-      : weather === 'night' || weather === 'storm'
-        ? (light ? shade(M.teamDefs[0].pitchTint, -18) : shade(M.teamDefs[0].pitchTint, -34))
-        : weather === 'rain'
-          ? (light ? shade(M.teamDefs[0].pitchTint, -10) : shade(M.teamDefs[0].pitchTint, -24))
-          : (light ? M.teamDefs[0].pitchTint : shade(M.teamDefs[0].pitchTint, -16));
+    ctx.fillStyle = weather === 'beach'
+      ? (light ? '#f0d79a' : '#e6c887')
+      : weather === 'futsal'
+        ? (light ? '#c98d4b' : '#b87c3c')
+        : weather === 'snow' || weather === 'hail'
+          ? (light ? '#cfe3d8' : '#bcd4c6')
+          : weather === 'night' || weather === 'storm' || weather === 'monsoon'
+            ? (light ? shade(M.teamDefs[0].pitchTint, -18) : shade(M.teamDefs[0].pitchTint, -34))
+            : weather === 'rain'
+              ? (light ? shade(M.teamDefs[0].pitchTint, -10) : shade(M.teamDefs[0].pitchTint, -24))
+              : (light ? M.teamDefs[0].pitchTint : shade(M.teamDefs[0].pitchTint, -16));
     ctx.fillRect(SCREEN.pitchLeft + i * stripeW, SCREEN.pitchTop, stripeW + 1, SCREEN.pitchBottom - SCREEN.pitchTop);
   }
   // Worn patches in the goalmouths and centre.
@@ -231,7 +244,7 @@ function drawPitch(ctx, M) {
     ctx.fill();
   }
   // Rain sheen.
-  if (weather === 'rain') {
+  if (weather === 'rain' || weather === 'monsoon') {
     ctx.fillStyle = 'rgba(190,220,255,0.10)';
     for (let i = 0; i < 7; i++) {
       ctx.beginPath();
@@ -668,6 +681,42 @@ export function drawAtmosphere(ctx, M, time) {
       ctx.fillRect(0, 0, VIEW.width, VIEW.height);
     }
     ctx.fillStyle = 'rgba(16,26,40,0.22)';
+    ctx.fillRect(0, 0, VIEW.width, VIEW.height);
+  } else if (weather === 'hail') {
+    ctx.fillStyle = 'rgba(240,250,255,0.95)';
+    const rng = makeRng(Math.floor(time * 26) + 13);
+    for (let i = 0; i < 240; i++) {
+      ctx.beginPath();
+      ctx.arc(rng() * VIEW.width, rng() * VIEW.height, 1.4 + rng() * 2.4, 0, Math.PI * 2);
+      ctx.fill();
+    }
+    ctx.fillStyle = 'rgba(200,225,240,0.16)';
+    ctx.fillRect(0, 0, VIEW.width, VIEW.height);
+  } else if (weather === 'monsoon') {
+    ctx.strokeStyle = 'rgba(190,220,255,0.7)';
+    ctx.lineWidth = 1.7;
+    ctx.beginPath();
+    const rng = makeRng(Math.floor(time * 34) + 5);
+    for (let i = 0; i < 340; i++) {
+      const rx = rng() * VIEW.width;
+      const ry = rng() * VIEW.height;
+      ctx.moveTo(rx, ry);
+      ctx.lineTo(rx - 12, ry + 20);
+    }
+    ctx.stroke();
+    ctx.fillStyle = 'rgba(14,30,44,0.26)';
+    ctx.fillRect(0, 0, VIEW.width, VIEW.height);
+  } else if (weather === 'beach') {
+    const sun = ctx.createRadialGradient(1120, 30, 20, 1120, 30, 760);
+    sun.addColorStop(0, 'rgba(255,224,140,0.55)');
+    sun.addColorStop(1, 'rgba(255,224,140,0)');
+    ctx.fillStyle = sun;
+    ctx.fillRect(0, 0, VIEW.width, VIEW.height);
+  } else if (weather === 'futsal') {
+    const glow = ctx.createRadialGradient(VIEW.width / 2, 40, 60, VIEW.width / 2, 40, 780);
+    glow.addColorStop(0, 'rgba(255,244,200,0.22)');
+    glow.addColorStop(1, 'rgba(255,244,200,0)');
+    ctx.fillStyle = glow;
     ctx.fillRect(0, 0, VIEW.width, VIEW.height);
   } else if (weather === 'wind') {
     ctx.strokeStyle = 'rgba(255,255,255,0.35)';

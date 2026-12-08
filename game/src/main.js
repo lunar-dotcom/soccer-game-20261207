@@ -1,8 +1,10 @@
 // main.js — boot, the frame loop, screen routing and button actions for all
-// eight modes: Friendly, Verdant Cup, Continental Cup, World Tournament,
-// League, five-season Manager Career (academy, scouting, training, club
-// finances, set-piece designer), Penalty Shootout and Comeback Scenarios.
-// Keyboard and mouse, fully offline.
+// thirteen modes: Friendly, Verdant Cup, Continental Cup, 48-club World
+// Tournament, League, ten-season Manager Career across three divisions
+// (academy, scouting, training, club finances, set-piece designer), Futsal
+// 5v5, Beach Soccer 5v5, Youth Cup U18, Legends Exhibition, Penalty
+// Shootout, Penalty Cup and twelve Comeback Scenarios, plus twenty-four
+// unlockable achievements. Keyboard and mouse, fully offline.
 
 import { TEAMS, DIFFICULTIES, WEATHERS, MATCH_LENGTHS, clamp } from './config.js';
 import { attachInput, endInputFrame, pressed, mouse, pointInRect } from './input.js';
@@ -13,9 +15,14 @@ import {
   createCup, advanceCup, finishCupWithoutUser, cupUserTie,
   createGroupTournament, advanceGroupRound, advanceTournamentKnockout,
   finishTournamentWithoutUser, tournamentUserFixture, tournamentUserTie,
-  createLeague, advanceLeague, leagueUserFixture,
-  SCENARIOS, createShootout, shootoutDecided, resolveShootoutKick,
+  createLeague, advanceLeague, leagueUserFixture, leagueTable,
+  SCENARIOS, scenarioSucceeded, createShootout, shootoutDecided, resolveShootoutKick,
+  createPenaltyCup, penaltyCupOpponent, advancePenaltyCup, PENALTY_CUP_ROUNDS,
 } from './modes.js';
+import {
+  ACHIEVEMENTS, loadAchievements, saveAchievements,
+  achievementsForMatch, achievementsForCareer,
+} from './achievements.js';
 import {
   createCareer, advanceCareerRound, careerUserFixture, unavailablePlayers,
   buyPlayer, sellPlayer, saveCareer, loadCareer, startNextSeason,
@@ -43,6 +50,30 @@ const ctx = canvas.getContext('2d');
 const statusEl = document.getElementById('status');
 const G = createGameState();
 G.savedCareer = loadCareer();
+G.achievements = loadAchievements();
+G.scenariosWon = new Set();
+try {
+  const raw = localStorage.getItem('verdant-cup-scenarios-won-v4');
+  if (raw) G.scenariosWon = new Set(JSON.parse(raw));
+} catch { /* in-memory only */ }
+
+// Unlock any newly earned achievements and toast the first on the title
+// screen; returns the newly unlocked labels.
+function unlockAchievements(ids) {
+  const fresh = [];
+  for (const id of ids) {
+    if (!G.achievements.has(id)) {
+      G.achievements.add(id);
+      const found = ACHIEVEMENTS.find((a) => a.id === id);
+      if (found) fresh.push(found.label);
+    }
+  }
+  if (fresh.length) {
+    saveAchievements(G.achievements);
+    G.message = `🏅 Achievement unlocked: ${fresh.join(' · ')} (${G.achievements.size}/${ACHIEVEMENTS.length})`;
+  }
+  return fresh;
+}
 
 attachInput(canvas, () => ensureAudio());
 
@@ -105,6 +136,10 @@ function careerRosterPlayers() {
 
 function handleAction(action) {
   playUiClick();
+  if (action.startsWith('teamTab:')) {
+    G.teamTab = Number(action.split(':')[1]);
+    return;
+  }
   if (action.startsWith('pickTeam:')) {
     G.userTeamIndex = Number(action.split(':')[1]);
     G.tactics = defaultTactics(TEAMS[G.userTeamIndex].formation);
@@ -192,13 +227,18 @@ function handleAction(action) {
     return;
   }
   switch (action) {
-    case 'menuFriendly': G.mode = 'friendly'; G.screen = 'teams'; break;
+    case 'menuFriendly': G.mode = 'friendly'; G.teamTab = TEAMS[G.userTeamIndex].division; G.screen = 'teams'; break;
     case 'menuCup': G.mode = 'cup'; G.screen = 'teams'; break;
     case 'menuContinental': G.mode = 'continental'; G.screen = 'teams'; break;
     case 'menuWorld': G.mode = 'world'; G.screen = 'teams'; break;
     case 'menuLeague': G.mode = 'league'; G.screen = 'teams'; break;
     case 'menuCareer': G.mode = 'career'; G.screen = 'teams'; break;
     case 'menuShootout': G.mode = 'shootout'; G.screen = 'teams'; break;
+    case 'menuFutsal': G.mode = 'futsal'; G.screen = 'teams'; break;
+    case 'menuBeach': G.mode = 'beach'; G.screen = 'teams'; break;
+    case 'menuYouth': G.mode = 'youth'; G.screen = 'teams'; break;
+    case 'menuLegends': G.mode = 'legends'; G.screen = 'teams'; break;
+    case 'menuPenaltyCup': G.mode = 'penaltycup'; G.screen = 'teams'; break;
     case 'menuScenarios': G.mode = 'scenarios'; G.screen = 'scenarios'; break;
     case 'menuHelp': G.screen = 'help'; break;
     case 'mainMenu': G.screen = 'menu'; G.message = ''; if (!G.demo) startDemo(); break;
@@ -221,6 +261,7 @@ function handleAction(action) {
         `Friendly · ${TEAMS[G.userTeamIndex].stadium}`);
       break;
     case 'startCup':
+      G.cupKind = 'cup';
       G.cup = createCup(G.userTeamIndex, G.rng);
       G.screen = 'cup';
       break;
@@ -306,16 +347,68 @@ function handleAction(action) {
       break;
     }
     case 'startShootout':
+      G.penaltyCup = null;
       G.shootout = createShootout(G.userTeamIndex, G.opponentIndex);
       G.screen = 'shootout';
       break;
+    case 'startFutsal':
+      beginMatch(G.userTeamIndex, G.opponentIndex, 'futsal',
+        `Futsal 5v5 · Indoor Court`, { variant: 'futsal' });
+      break;
+    case 'startBeach':
+      beginMatch(G.userTeamIndex, G.opponentIndex, 'beach',
+        `Beach Soccer 5v5 · ${TEAMS[G.userTeamIndex].city} Strand`, { variant: 'beach' });
+      break;
+    case 'startLegends':
+      beginMatch(G.userTeamIndex, G.opponentIndex, 'legends',
+        `Legends Exhibition · ${TEAMS[G.userTeamIndex].stadium}`, { variant: 'legends' });
+      break;
+    case 'startYouth':
+      G.cupKind = 'youth';
+      G.cup = createCup(G.userTeamIndex, G.rng);
+      G.screen = 'cup';
+      break;
+    case 'startPenaltyCup':
+      G.penaltyCup = createPenaltyCup(G.userTeamIndex, G.rng);
+      G.shootout = createShootout(G.userTeamIndex, penaltyCupOpponent(G.penaltyCup));
+      G.shootout.lastEvent = `Penalty Cup ${PENALTY_CUP_ROUNDS[0]} v ` +
+        `${TEAMS[penaltyCupOpponent(G.penaltyCup)].name}. Your kick first.`;
+      G.screen = 'shootout';
+      break;
+    case 'penaltyCupContinue': {
+      const cup = G.penaltyCup;
+      const shootout = G.shootout;
+      if (!cup || !shootout) { G.screen = 'menu'; break; }
+      advancePenaltyCup(cup, shootout.userScore, shootout.oppScore, G.rng);
+      if (cup.champion === G.userTeamIndex) {
+        unlockAchievements(['penalty-cup-winner', 'shootout-winner']);
+        G.message = `🏆 Penalty Cup champions! ${TEAMS[G.userTeamIndex].name} win three shootouts in a row.`;
+        G.penaltyCup = null;
+        G.screen = 'menu';
+        if (!G.demo) startDemo();
+      } else if (cup.eliminated) {
+        G.message = `Penalty Cup run over — knocked out in the ${cup.history[cup.history.length - 1].round}.`;
+        G.penaltyCup = null;
+        G.screen = 'menu';
+        if (!G.demo) startDemo();
+      } else {
+        G.shootout = createShootout(G.userTeamIndex, penaltyCupOpponent(cup));
+        G.shootout.lastEvent = `Penalty Cup ${PENALTY_CUP_ROUNDS[cup.round]} v ` +
+          `${TEAMS[penaltyCupOpponent(cup)].name}. Your kick first.`;
+        G.screen = 'shootout';
+      }
+      break;
+    }
     case 'shootoutStrike': resolveUserKick(); break;
     case 'playCupTie': {
       const tie = cupUserTie(G.cup);
       if (!tie) break;
       const opponent = tie.home === G.userTeamIndex ? tie.away : tie.home;
-      const M = beginMatch(G.userTeamIndex, opponent, 'cup',
-        `Verdant Cup · ${G.cup.roundNames[G.cup.round]}`);
+      const youth = G.cupKind === 'youth';
+      const M = beginMatch(G.userTeamIndex, opponent, youth ? 'youth' : 'cup',
+        youth ? `Youth Cup U18 · ${G.cup.roundNames[G.cup.round]}`
+          : `Verdant Cup · ${G.cup.roundNames[G.cup.round]}`,
+        youth ? { variant: 'youth' } : null);
       M.tieHome = tie.home;
       M.tieAway = tie.away;
       break;
@@ -382,7 +475,23 @@ function handleAction(action) {
       const M = G.match;
       if (!M) { G.screen = 'menu'; break; }
       if (M.replay) endGoalReplay(M);
-      if (M.mode === 'cup' && G.cup) {
+      // Achievements from the match itself; trophy ones are added below
+      // once the bracket/table has settled.
+      const scenarioWon = M.mode === 'scenarios' && M.scenario
+        ? scenarioSucceeded(M.scenario, M.score) : false;
+      if (scenarioWon) {
+        G.scenariosWon.add(M.scenario.id);
+        try {
+          localStorage.setItem('verdant-cup-scenarios-won-v4', JSON.stringify([...G.scenariosWon]));
+        } catch { /* in-memory only */ }
+      }
+      unlockAchievements(achievementsForMatch({
+        score: M.score, mode: M.mode, scorers: M.scorers, stats: M.stats,
+        varChecks: M.varChecks, scenarioWon,
+        scenariosWonCount: G.scenariosWon.size,
+        cupRound: G.cup ? G.cup.round : 0,
+      }));
+      if ((M.mode === 'cup' || M.mode === 'youth') && G.cup) {
         const result = userResultFor(M, M.tieHome, M.tieAway);
         if (result.homeGoals === result.awayGoals) {
           let userPens = 0;
@@ -398,6 +507,9 @@ function handleAction(action) {
           result.pens = M.tieHome === G.userTeamIndex ? [userPens, oppPens] : [oppPens, userPens];
         }
         advanceCup(G.cup, result, G.rng);
+        if (G.cup.champion === G.userTeamIndex) {
+          unlockAchievements([M.mode === 'youth' ? 'youth-winner' : 'cup-winner']);
+        }
         G.screen = 'cup';
       } else if ((M.mode === 'continental' || M.mode === 'world') && G.tournament) {
         const result = userResultFor(M, M.tieHome, M.tieAway);
@@ -419,9 +531,18 @@ function handleAction(action) {
           }
           advanceTournamentKnockout(G.tournament, result, G.rng);
         }
+        if (G.tournament.champion === G.userTeamIndex) {
+          unlockAchievements([G.tournament.kind === 'world'
+            ? 'world-champion' : 'continental-champion']);
+        }
         G.screen = 'tournament';
       } else if (M.mode === 'league' && G.league) {
         advanceLeague(G.league, userResultFor(M, M.tieHome, M.tieAway), G.rng);
+        if (G.league.finished) {
+          if (leagueTable(G.league)[0].index === G.userTeamIndex) {
+            unlockAchievements(['league-champion']);
+          }
+        }
         G.screen = 'league';
       } else if (M.mode === 'career' && G.career) {
         const ratings = {};
@@ -437,9 +558,13 @@ function handleAction(action) {
         });
         saveCareer(G.career);
         G.savedCareer = G.career;
+        unlockAchievements(achievementsForCareer(G.career));
         G.screen = 'career';
       } else if (M.mode === 'scenarios') {
         G.screen = 'scenarios';
+      } else if (M.variant) {
+        beginMatch(G.userTeamIndex, G.opponentIndex, M.mode, M.contextLabel,
+          { variant: M.variant.id });
       } else {
         beginMatch(G.userTeamIndex, G.opponentIndex, 'friendly',
           `Friendly · ${TEAMS[G.userTeamIndex].stadium}`);
@@ -451,7 +576,8 @@ function handleAction(action) {
       if (M) {
         const home = TEAMS.indexOf(M.teamDefs[0]);
         const away = TEAMS.indexOf(M.teamDefs[1]);
-        const fresh = beginMatch(home, away, M.mode, M.contextLabel);
+        const fresh = beginMatch(home, away, M.mode, M.contextLabel,
+          M.variant ? { variant: M.variant.id } : null);
         fresh.tieHome = M.tieHome;
         fresh.tieAway = M.tieAway;
       }
@@ -549,6 +675,7 @@ function advanceShootoutTurn() {
       ? `🏆 ${TEAMS[shootout.userTeamIndex].name} win the shootout ${shootout.userScore}–${shootout.oppScore}!`
       : `${TEAMS[shootout.opponentIndex].name} take the shootout ${shootout.oppScore}–${shootout.userScore}.`;
     playWhistle(3);
+    if (decided === 'user' && !G.penaltyCup) unlockAchievements(['shootout-winner']);
     return;
   }
   shootout.turn = shootout.turn === 'user-kick' ? 'opp-kick' : 'user-kick';

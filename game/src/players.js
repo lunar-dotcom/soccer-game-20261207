@@ -1,5 +1,5 @@
-// players.js — the player database: 576 named footballers, eighteen per
-// club across 32 clubs (2 goalkeepers, 6 defenders, 6 midfielders,
+// players.js — the player database: 864 named footballers, eighteen per
+// club across 48 clubs (2 goalkeepers, 6 defenders, 6 midfielders,
 // 4 forwards), each with six attributes (pace, shooting, passing, defense,
 // stamina, keeping), an age, a shirt number, a transfer value, a weekly
 // wage and a scouting potential. Rosters are derived deterministically from
@@ -8,7 +8,7 @@
 import { TEAMS, FIRST_NAMES, LAST_NAMES, clamp, makeRng } from './config.js';
 
 export const SQUAD_SIZE = 18;
-export const TOTAL_PLAYERS = TEAMS.length * SQUAD_SIZE; // 576
+export const TOTAL_PLAYERS = TEAMS.length * SQUAD_SIZE; // 864
 export const ATTRIBUTE_NAMES = ['pace', 'shooting', 'passing', 'defense', 'stamina', 'keeping'];
 
 // Squad shape per club: role, shirt number. The first eleven slots are the
@@ -104,7 +104,7 @@ export function playerOverall(player) {
   return Math.round(values.reduce((sum, v, i) => sum + v * weights[i], 0));
 }
 
-// Every named player in the game, club by club (576 entries).
+// Every named player in the game, club by club (864 entries).
 export function allPlayers() {
   return TEAMS.flatMap((_, index) => clubRoster(index));
 }

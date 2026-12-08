@@ -1,5 +1,5 @@
-// commentary.js — the broadcast booth: 201 original commentary lines
-// across 31 event kinds, plus a context builder that weaves in the scorer,
+// commentary.js — the broadcast booth: 275 original commentary lines
+// across 37 event kinds, plus a context builder that weaves in the scorer,
 // the minute, the score, the stadium and the weather. The ticker and the
 // highlight reel both speak from here.
 
@@ -29,6 +29,9 @@ export const COMMENTARY_BANKS = {
     'Every pass drags a marker two steps out of shape.',
     'The midfield is purring like an engine.',
     'Short, sharp, and suddenly they are thirty metres upfield.',
+    'The triangles are dizzying the press.',
+    'Side to side, side to side — the block is stretching.',
+    'Every touch is a little invitation to chase shadows.',
   ],
   through: [
     'The runner does not break stride — inch perfect!',
@@ -61,6 +64,9 @@ export const COMMENTARY_BANKS = {
     'Wraps his foot around it, bending it away!',
     'An absolute rocket of a strike!',
     'He had one thing in mind there!',
+    'He leans back... and the away end ducks as one!',
+    'Struck with real venom, whatever happens next!',
+    'The keeper saw it late through a forest of legs!',
   ],
   save: [
     'Strong hand, stronger nerve!',
@@ -74,6 +80,9 @@ export const COMMENTARY_BANKS = {
     'The keeper reads it all the way!',
     'How has he kept that out?!',
     'A wall in gloves, that is what he is today!',
+    'Strong wrists! He had no right to reach that!',
+    'The gloves do the talking — what a stop!',
+    'Point-blank, and somehow kept out!',
   ],
   post: [
     'The woodwork denies them again!',
@@ -93,6 +102,9 @@ export const COMMENTARY_BANKS = {
     'The crowd loves that — a tackle to lift the roof.',
     'No foul, just timing and courage.',
     'Snapped into the challenge and came away with it.',
+    'Crunching, clean, and the crowd loves it.',
+    'He read that like a newspaper.',
+    'Won it back and the whole team surges forward.',
   ],
   foul: [
     'The referee has seen enough of that.',
@@ -103,6 +115,9 @@ export const COMMENTARY_BANKS = {
     'A professional foul, and the crowd howls.',
     'Clumsy rather than malicious, but a foul all the same.',
     'The whistle stops a promising break.',
+    'The referee reaches for a word, not a card — this time.',
+    'Cynical, but the crowd expected nothing less.',
+    'That stops the break and everyone knows it.',
   ],
   yellow: [
     'He will need to be careful from here on.',
@@ -128,6 +143,9 @@ export const COMMENTARY_BANKS = {
     'The away end sucks in a breath as the corner is placed.',
     'Every shirt in the area, jostling for a yard.',
     'A chance from the set piece, the crowd senses it.',
+    'Bodies everywhere in the six-yard box.',
+    'The big men are up from the back.',
+    'Inswinger, right under the crossbar!',
   ],
   goal: [
     'The net nearly comes off its moorings!',
@@ -141,6 +159,9 @@ export const COMMENTARY_BANKS = {
     'Buried! And the celebration spills toward the corner flag!',
     'That is the moment this crowd came for!',
     'Clinical, ruthless, unstoppable!',
+    'The net bulges and the noise is enormous!',
+    'Pick that one out! The stadium shakes!',
+    'Clinical. Ruthless. Utterly unstoppable!',
   ],
   equaliser: [
     'From despair to delirium in a single swing of the boot!',
@@ -189,6 +210,9 @@ export const COMMENTARY_BANKS = {
     'Forty-five minutes gone, and plenty to discuss.',
     'The whistle sends them in, the crowd buzzing.',
     'A half of two stories, and the second act awaits.',
+    'Oranges, tactics boards and deep breaths.',
+    'Forty-five minutes to save the season.',
+    'The managers earn their wages in the next fifteen.',
   ],
   fulltime: [
     'The players sink to their knees, spent and smiling.',
@@ -205,6 +229,9 @@ export const COMMENTARY_BANKS = {
     'Flags waving, scarves twirling, a sea of colour.',
     'The away fans are making themselves heard too.',
     'A wall of sound rolls down from the stands.',
+    'The scarves are up all around the bowl.',
+    'You can feel the stand bouncing from here.',
+    'Ninety minutes of noise, and it is getting louder.',
   ],
   weather: [
     'The ball is holding up on this surface, runners beware.',
@@ -213,6 +240,9 @@ export const COMMENTARY_BANKS = {
     'You can see the breath of the players in the cold air.',
     'The floodlights cut through the gloom beautifully.',
     'A night made for football, whatever the sky is doing.',
+    'The conditions are a player in this match now.',
+    'Every bounce is a lottery in this weather.',
+    'The grounds staff earn their money tonight.',
   ],
   pressure: [
     'They can smell a goal here, the crowd can too.',
@@ -222,6 +252,9 @@ export const COMMENTARY_BANKS = {
     'The defence is creaking under this onslaught.',
     'Every clearance comes straight back at them.',
     'The momentum is all one way at the moment.',
+    'Wave after wave now — the defence is creaking.',
+    'They cannot get out. The siege is on.',
+    'Every clearance comes straight back.',
   ],
   counter: [
     'Numbers streaming forward, the defence back-pedalling!',
@@ -229,6 +262,9 @@ export const COMMENTARY_BANKS = {
     'Three against two, the break is on!',
     'From their own box to the edge of the other in seconds!',
     'That is the danger of committing men forward!',
+    'Four against three — this is the moment!',
+    'The break is on and the crowd is rising!',
+    'From their own box to the edge of the other in seconds!',
   ],
   var: [
     'Hold on — the referee has a finger to his ear. VAR is checking this one.',
@@ -266,6 +302,56 @@ export const COMMENTARY_BANKS = {
     'An academy graduate steps into the light!',
     'One of their own — the youth system delivers again!',
     'The crowd loves a homegrown hero!',
+    'From the academy pitches to the big stage!',
+    'The youth coaches in the stand are beaming!',
+  ],
+  futsal: [
+    'Futsal night: five against five, no offside, nowhere to hide!',
+    'The court is quick, the feet are quicker!',
+    'Rolling subs, relentless tempo — futsal at full tilt!',
+    'Sole rolls and toe-pokes: the indoor game in full flow!',
+    'Every touch echoes off the hall walls!',
+    'Five-a-side chess at sprint speed!',
+  ],
+  beach: [
+    'Beach soccer: bare feet, heavy sand, overhead kicks incoming!',
+    'The ball dies in the sand — technique over power today!',
+    'Sun, sea air and bicycle kicks: the beach classic is on!',
+    'Every sprint on sand costs double — watch the legs late on!',
+    'The tide is out and the volleys are flying!',
+    'Sand in the boots, glory in the balance!',
+  ],
+  youth: [
+    'The Youth Cup: tomorrow\'s stars, today\'s knockout football!',
+    'Raw pace and fearless hearts — under-18 football at its best!',
+    'Scouts from every division are watching these kids!',
+    'Academy pride on the line in the Youth Cup!',
+    'They play like the badge is stitched to their hearts!',
+    'One of these youngsters will be a household name soon!',
+  ],
+  legends: [
+    'The legends are back — grey at the temples, gold in the boots!',
+    'One night only: the all-time greats at their peak!',
+    'The crowd stands for players they grew up worshipping!',
+    'Class is permanent, and tonight it is on display!',
+    'Old legs, young hearts, timeless technique!',
+    'A museum piece that still runs the midfield!',
+  ],
+  penaltycup: [
+    'The Penalty Cup: eight clubs, one spot, no second chances!',
+    'From twelve yards, heroes and heartbreak await!',
+    'The walk from the halfway line has never felt longer!',
+    'Keepers study the notes; takers study the keeper!',
+    'Sudden death in the Penalty Cup — nerves of glass!',
+    'One kick between a quarter-final and a final!',
+  ],
+  title: [
+    'The title race twists again — nobody can look away!',
+    'Champions find a way on days like this!',
+    'The trophy is being polished somewhere in this stadium!',
+    'Every goal tonight moves the whole table!',
+    'This is what ten seasons of building looks like!',
+    'The Division Three dreamers are still dreaming!',
   ],
 };
 

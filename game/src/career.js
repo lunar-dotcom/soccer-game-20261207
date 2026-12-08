@@ -1,12 +1,13 @@
-// career.js — Manager Career: five seasons across two divisions of sixteen
-// clubs, three promoted and three relegated every year. You hold the
+// career.js — Manager Career: ten seasons across three divisions of
+// sixteen clubs, three promoted and three relegated at each of the two
+// boundaries every year, so a Division Three club can climb to the title. You hold the
 // budget, work the transfer market and the scouts, run the youth academy,
 // set training, pick a sponsor, price the tickets, upgrade the stadium,
 // design set-piece routines, choose formation and tactics, and live with
 // injuries, suspensions from accumulated yellow cards, fitness, morale,
 // form, gate receipts, wages and a board whose confidence rises and falls
 // with results. Each season ends with prize money, awards and a verdict;
-// after season five the career is judged as a whole.
+// after season ten the career is judged as a whole.
 
 import { TEAMS, clamp, divisionMembers, DIVISION_NAMES, FIRST_NAMES, LAST_NAMES } from './config.js';
 import { clubRoster } from './players.js';
@@ -16,11 +17,11 @@ import {
 } from './modes.js';
 
 export const CAREER_ROUNDS = 30;
-export const CAREER_SEASONS = 5;
+export const CAREER_SEASONS = 10;
 export const YELLOW_CARD_BAN = 5; // five accumulated yellows = one-match ban
 export const TRANSFER_LISTINGS = 16;
-export const ACADEMY_SIZE = 6;
-export const SCOUT_REPORTS = 8;
+export const ACADEMY_SIZE = 8;
+export const SCOUT_REPORTS = 12;
 export const PROMOTION_PLACES = 3;
 
 export const TRAINING_FOCUSES = [
@@ -29,6 +30,8 @@ export const TRAINING_FOCUSES = [
   { id: 'defense', label: 'Defensive Shape', blurb: 'Compact block, marking, clearances' },
   { id: 'fitness', label: 'Fitness', blurb: 'Conditioning: fresher legs, fewer knocks' },
   { id: 'setpieces', label: 'Set Pieces', blurb: 'Corners and free kicks, drilled daily' },
+  { id: 'pressing', label: 'Pressing & Transitions', blurb: 'Win it high, break at speed' },
+  { id: 'finishing', label: 'Finishing School', blurb: 'First-time strikes and penalty-box craft' },
 ];
 export const TRAINING_INTENSITIES = [
   { id: 0, label: 'Light', blurb: 'Recovery first; slow gains' },
@@ -39,6 +42,7 @@ export const TICKET_LEVELS = [
   { id: 0, label: 'Family Prices', gate: 0.8, board: 0.35, blurb: 'Fuller stands, happier board, thinner gate' },
   { id: 1, label: 'Standard Prices', gate: 1.0, board: 0, blurb: 'The going rate' },
   { id: 2, label: 'Premium Prices', gate: 1.35, board: -0.45, blurb: 'Fatter gate, grumbling fans and board' },
+  { id: 3, label: 'Hospitality Prices', gate: 1.6, board: -0.8, blurb: 'Boxes and prawn sandwiches; the terraces seethe' },
 ];
 export const SET_PIECE_ROUTINES = {
   corner: [
@@ -46,12 +50,16 @@ export const SET_PIECE_ROUTINES = {
     { id: 'far-post', label: 'Far-Post Overload', blurb: 'Stack the back stick, head it down' },
     { id: 'edge', label: 'Edge-of-Box Volley', blurb: 'Pull it back for the late runner' },
     { id: 'short', label: 'Short Corner', blurb: 'Work the angle, then whip it in' },
+    { id: 'screen', label: 'Keeper Screen', blurb: 'Block the keeper, attack the six-yard box' },
+    { id: 'second-ball', label: 'Second-Ball Trap', blurb: 'Stack the edge, pounce on the clearance' },
   ],
   freekick: [
     { id: 'wall-beater', label: 'Over the Wall', blurb: 'Top bins or nothing' },
     { id: 'far-post', label: 'Far-Post Swing', blurb: 'Inswinger onto the big men' },
     { id: 'training-ground', label: 'Training-Ground Move', blurb: 'Dummy, lay-off, strike' },
     { id: 'near-post', label: 'Near-Post Dart', blurb: 'Flat and fast to the front post' },
+    { id: 'knuckleball', label: 'Knuckleball', blurb: 'No spin, late dip, keeper guessing' },
+    { id: 'step-over', label: 'Step-Over Decoy', blurb: 'Two dummies, third man strikes' },
   ],
 };
 
@@ -71,19 +79,28 @@ export function defaultSetPieceSpots(kind) {
   ];
 }
 
-// A fresh career: both divisions, fixtures, budget, squad, market, academy,
-// scouts, sponsor offers and board.
+// A fresh career: all three divisions, fixtures, budget, squad, market,
+// academy, scouts, sponsor offers and board. `otherFixtures` mirrors the
+// nearest other division for the office screen; `fixturesByDivision`
+// carries every division so promotion and relegation settle at both
+// boundaries.
 export function createCareer(userTeamIndex, rng) {
-  const divisions = { 1: divisionMembers(1), 2: divisionMembers(2) };
+  const divisions = { 1: divisionMembers(1), 2: divisionMembers(2), 3: divisionMembers(3) };
   const division = TEAMS[userTeamIndex].division;
+  const fixturesByDivision = {
+    1: divisionFixtures(divisions[1], division === 1 ? userTeamIndex : null),
+    2: divisionFixtures(divisions[2], division === 2 ? userTeamIndex : null),
+    3: divisionFixtures(divisions[3], division === 3 ? userTeamIndex : null),
+  };
   const career = {
     userTeamIndex,
     division,
     divisions,
     season: 1,
     round: 0,
-    fixtures: divisionFixtures(divisions[division], userTeamIndex),
-    otherFixtures: divisionFixtures(divisions[division === 1 ? 2 : 1], null),
+    fixtures: fixturesByDivision[division],
+    fixturesByDivision,
+    otherFixtures: fixturesByDivision[adjacentDivision(division)],
     budget: TEAMS[userTeamIndex].budget, // millions of crowns
     tactics: defaultTactics(TEAMS[userTeamIndex].formation),
     squad: clubRoster(userTeamIndex).map((player) => freshSquadState(player)),
@@ -109,7 +126,7 @@ export function createCareer(userTeamIndex, rng) {
     news: [`${TEAMS[userTeamIndex].name} appoint a new manager in ${DIVISION_NAMES[division]}. ` +
       `The board expects: ${boardObjective(userTeamIndex, divisions[division]).label}.`],
     finished: false, // this season is over
-    careerOver: false, // five seasons judged
+    careerOver: false, // ten seasons judged
     verdict: null,
     seasonOutcome: null,
     history: [], // per-round W/D/L this season
@@ -123,6 +140,12 @@ function divisionFixtures(members, userTeamIndex) {
     ? [...members]
     : [userTeamIndex, ...members.filter((i) => i !== userTeamIndex)];
   return roundRobinFixtures(order, true); // 30 rounds x 8 fixtures
+}
+
+// The division whose table the office screen shows beside yours: the one
+// you are chasing (or, at the top, the one chasing you).
+export function adjacentDivision(division) {
+  return division === 1 ? 2 : division - 1;
 }
 
 function freshSquadState(player) {
@@ -159,6 +182,12 @@ export function boardObjective(userTeamIndex, members, divisionOverride) {
   const pool = members || divisionMembers(division);
   const budgetRank = [...pool].sort((a, b) => TEAMS[b].budget - TEAMS[a].budget)
     .indexOf(userTeamIndex) + 1;
+  if (division === 3) {
+    if (budgetRank <= 3) return { label: 'win promotion to Division Two', targetPosition: 3 };
+    if (budgetRank <= 6) return { label: 'challenge for promotion (top six)', targetPosition: 6 };
+    if (budgetRank <= 10) return { label: 'finish in the top half', targetPosition: 8 };
+    return { label: 'build for next season, clear of the bottom four', targetPosition: 12 };
+  }
   if (division === 2) {
     if (budgetRank <= 3) return { label: 'win promotion to Division One', targetPosition: 3 };
     if (budgetRank <= 6) return { label: 'challenge for promotion (top six)', targetPosition: 6 };
@@ -307,9 +336,13 @@ const SCOUT_NOTES = [
   'Composed under a press, rarely rushed',
   'Aerially dominant for his age',
   'Left foot like a wand, tracks back too',
+  'Division Three gem: outmuscles grown men already',
+  'Pressing monster; the data team love him',
+  'Two-footed finisher, ice in the box',
+  'Captain material; organises the whole line',
 ];
 
-// Eight scouted targets: young, high-potential players at other clubs,
+// Twelve scouted targets: young, high-potential players at other clubs,
 // graded A (sign him) to C (a punt), priced above the open market because
 // your scouts found them first.
 export function generateScoutReports(userTeamIndex, rng) {
@@ -352,7 +385,7 @@ export function refreshScoutReports(career, rng) {
   career.budget = Math.round((career.budget - cost) * 10) / 10;
   career.finances.scouting += cost;
   career.scouts = generateScoutReports(career.userTeamIndex, rng);
-  career.news.unshift('The scouts file a fresh set of reports from across both divisions.');
+  career.news.unshift('The scouts file a fresh set of reports from across all three divisions.');
   return { ok: true, reason: 'New scout reports on your desk.' };
 }
 
@@ -403,6 +436,8 @@ function applyTraining(career, rng) {
     defense: ['defense', 'stamina', 'passing'],
     fitness: ['stamina', 'pace'],
     setpieces: ['shooting', 'passing'],
+    pressing: ['stamina', 'defense', 'pace'],
+    finishing: ['shooting', 'pace'],
   }[focus] || ['passing'];
   for (const player of career.squad) {
     if (player.injuryRounds > 0) continue;
@@ -426,11 +461,13 @@ function applyTraining(career, rng) {
 const SPONSOR_NAMES = [
   'Lumen Tea', 'Tidal Bank', 'Kite Air', 'Moss Cola', 'Northlight Insurance',
   'Orbital Bikes', 'Granite Mutual', 'Aurora Rail', 'Zephyr Sails', 'Willow Hotels',
+  'Dunmore Quarries', 'Seabrook Ferries', 'Portvale Harbour', 'Lumenfield Solar',
+  'Northspire Hotels', 'Tidepool Aquarium',
 ];
 
 export function generateSponsorOffers(userTeamIndex, rng, divisionOverride) {
   const division = divisionOverride || TEAMS[userTeamIndex].division;
-  const scale = division === 1 ? 1 : 0.45;
+  const scale = division === 1 ? 1 : division === 2 ? 0.45 : 0.22;
   const names = [...SPONSOR_NAMES].sort(() => rng() - 0.5).slice(0, 3);
   return names.map((name, i) => ({
     name,
@@ -461,6 +498,7 @@ export const STADIUM_UPGRADES = [
   { level: 1, cost: 6, capacity: 4000, label: 'New stand behind the goal' },
   { level: 2, cost: 12, capacity: 5000, label: 'Roof and hospitality boxes' },
   { level: 3, cost: 20, capacity: 7000, label: 'Full bowl expansion' },
+  { level: 4, cost: 32, capacity: 10000, label: 'Landmark second tier and museum' },
 ];
 
 export function upgradeStadium(career) {
@@ -489,8 +527,13 @@ export function careerTable(career) {
 }
 
 export function otherDivisionTable(career) {
-  const other = career.division === 1 ? 2 : 1;
-  return tableFromFixtures(career.otherFixtures, career.divisions[other]);
+  const other = adjacentDivision(career.division);
+  return tableFromFixtures(career.fixturesByDivision[other], career.divisions[other]);
+}
+
+// Any division's table, for the two promotion/relegation boundaries.
+export function divisionTable(career, division) {
+  return tableFromFixtures(career.fixturesByDivision[division], career.divisions[division]);
 }
 
 export function careerTopScorers(career, count) {
@@ -561,7 +604,7 @@ export function sellPlayer(career, rosterId) {
 }
 
 // Advance one round: record the played result, simulate the other seven
-// fixtures in your division and all eight in the other, then apply cards,
+// fixtures in your division and all sixteen in the other two, then apply cards,
 // injuries, fitness, morale, training, finances and the board reaction.
 // matchEvents: { scorers, yellowCards: [rosterId], redCards: [rosterId],
 // injured: [rosterId], ratings: {rosterId: rating} }
@@ -576,8 +619,11 @@ export function advanceCareerRound(career, userResult, rng, matchEvents) {
       fixture.result = simulateResult(fixture.home, fixture.away, rng, false);
     }
   }
-  for (const fixture of career.otherFixtures[career.round]) {
-    if (!fixture.result) fixture.result = simulateResult(fixture.home, fixture.away, rng, false);
+  for (const division of [1, 2, 3]) {
+    if (division === career.division) continue;
+    for (const fixture of career.fixturesByDivision[division][career.round]) {
+      if (!fixture.result) fixture.result = simulateResult(fixture.home, fixture.away, rng, false);
+    }
   }
 
   const userIsHome = userResult.home === career.userTeamIndex;
@@ -707,19 +753,25 @@ function ordinal(n) {
 }
 
 // Season's end: prize money by division and position, promotion and
-// relegation settled, verdict written. Season five ends the career.
+// relegation settled at both boundaries (Division One <-> Two and Two
+// <-> Three), verdict written. Season ten ends the career.
 function finishSeason(career) {
   career.finished = true;
   const table = careerTable(career);
-  const otherTable = otherDivisionTable(career);
   const position = table.findIndex((row) => row.index === career.userTeamIndex) + 1;
-  const divisionOneTable = career.division === 1 ? table : otherTable;
-  const divisionTwoTable = career.division === 1 ? otherTable : table;
-  const relegated = divisionOneTable.slice(-PROMOTION_PLACES).map((row) => row.index);
-  const promoted = divisionTwoTable.slice(0, PROMOTION_PLACES).map((row) => row.index);
+  const tables = { 1: divisionTable(career, 1), 2: divisionTable(career, 2), 3: divisionTable(career, 3) };
+  const relegatedToTwo = tables[1].slice(-PROMOTION_PLACES).map((row) => row.index);
+  const promotedToOne = tables[2].slice(0, PROMOTION_PLACES).map((row) => row.index);
+  const relegatedToThree = tables[2].slice(-PROMOTION_PLACES).map((row) => row.index);
+  const promotedToTwo = tables[3].slice(0, PROMOTION_PLACES).map((row) => row.index);
+  const promoted = [...promotedToOne, ...promotedToTwo];
+  const relegated = [...relegatedToTwo, ...relegatedToThree];
   const userPromoted = promoted.includes(career.userTeamIndex);
   const userRelegated = relegated.includes(career.userTeamIndex);
-  const prizeBase = career.division === 1 ? 17 - position : (17 - position) * 0.45;
+  const nextDivision = userPromoted ? career.division - 1
+    : userRelegated ? career.division + 1 : career.division;
+  const prizeScale = career.division === 1 ? 1 : career.division === 2 ? 0.45 : 0.22;
+  const prizeBase = (17 - position) * prizeScale;
   const prize = Math.round(prizeBase * 2.4 * 10) / 10;
   career.budget = Math.round((career.budget + prize) * 10) / 10;
   career.finances.prize += prize;
@@ -733,18 +785,20 @@ function finishSeason(career) {
     relegated: userRelegated,
     promotedClubs: promoted,
     relegatedClubs: relegated,
+    promotedToOne, relegatedToTwo, promotedToTwo, relegatedToThree,
+    nextDivision,
     champion: table[0].index,
     prize,
   };
   career.seasonHistory.push({ ...career.seasonOutcome });
   if (position === 1 && career.division === 1) {
     career.verdict = `CHAMPIONS! ${club} lift the Division One title and ${prize.toFixed(1)}m crowns in prize money.`;
-  } else if (position === 1 && career.division === 2) {
-    career.verdict = `PROMOTED AS CHAMPIONS! ${club} win Division Two and go up to Division One. Prize ${prize.toFixed(1)}m.`;
+  } else if (position === 1 && career.division > 1) {
+    career.verdict = `PROMOTED AS CHAMPIONS! ${club} win ${DIVISION_NAMES[career.division]} and go up to ${DIVISION_NAMES[nextDivision]}. Prize ${prize.toFixed(1)}m.`;
   } else if (userPromoted) {
-    career.verdict = `PROMOTED! ${club} finish ${ordinal(position)} in Division Two and go up. ${champion} took the title. Prize ${prize.toFixed(1)}m.`;
+    career.verdict = `PROMOTED! ${club} finish ${ordinal(position)} in ${DIVISION_NAMES[career.division]} and go up to ${DIVISION_NAMES[nextDivision]}. ${champion} took the title. Prize ${prize.toFixed(1)}m.`;
   } else if (userRelegated) {
-    career.verdict = `RELEGATED. ${club} finish ${ordinal(position)} in Division One and drop to Division Two. ${champion} took the title. Prize ${prize.toFixed(1)}m.`;
+    career.verdict = `RELEGATED. ${club} finish ${ordinal(position)} in ${DIVISION_NAMES[career.division]} and drop to ${DIVISION_NAMES[nextDivision]}. ${champion} took the title. Prize ${prize.toFixed(1)}m.`;
   } else if (position <= career.objective.targetPosition) {
     career.verdict = `Objective met: finished ${ordinal(position)} in ${DIVISION_NAMES[career.division]} ` +
       `(target top ${career.objective.targetPosition}). ${champion} took the title. Prize ${prize.toFixed(1)}m.`;
@@ -754,40 +808,50 @@ function finishSeason(career) {
   }
   career.news.unshift(career.verdict);
   career.news.unshift(
-    `Promotion: ${promoted.map((i) => TEAMS[i].name).join(', ')}. ` +
-    `Relegation: ${relegated.map((i) => TEAMS[i].name).join(', ')}.`);
+    `Up to Division One: ${promotedToOne.map((i) => TEAMS[i].name).join(', ')}; ` +
+    `down to Division Two: ${relegatedToTwo.map((i) => TEAMS[i].name).join(', ')}; ` +
+    `up to Division Two: ${promotedToTwo.map((i) => TEAMS[i].name).join(', ')}; ` +
+    `down to Division Three: ${relegatedToThree.map((i) => TEAMS[i].name).join(', ')}.`);
   if (career.season >= CAREER_SEASONS) {
     career.careerOver = true;
     const titles = career.seasonHistory.filter((s) => s.position === 1 && s.division === 1).length;
     const promotions = career.seasonHistory.filter((s) => s.promoted).length;
-    career.verdict += ` Five seasons judged: ${titles} title(s), ${promotions} promotion(s), ` +
+    career.verdict += ` Ten seasons judged: ${titles} title(s), ${promotions} promotion(s), ` +
       `final budget ${career.budget.toFixed(1)}m crowns, board confidence ${Math.round(career.boardConfidence)}.`;
   }
 }
 
 // Roll into the next season: divisions recomposed, squad aged and grown,
 // retirements, a new academy intake, fresh market, scouts and sponsor
-// offers. Only callable once the season has finished (and not after five).
+// offers. Only callable once the season has finished (and not after ten).
 export function startNextSeason(career, rng) {
   if (!career.finished || career.careerOver) return { ok: false, reason: 'The season is not over yet.' };
   const outcome = career.seasonOutcome;
   const divisionOne = career.divisions[1]
-    .filter((i) => !outcome.relegatedClubs.includes(i))
-    .concat(outcome.promotedClubs);
+    .filter((i) => !outcome.relegatedToTwo.includes(i))
+    .concat(outcome.promotedToOne);
   const divisionTwo = career.divisions[2]
-    .filter((i) => !outcome.promotedClubs.includes(i))
-    .concat(outcome.relegatedClubs);
-  career.divisions = { 1: divisionOne, 2: divisionTwo };
-  career.division = divisionOne.includes(career.userTeamIndex) ? 1 : 2;
+    .filter((i) => !outcome.promotedToOne.includes(i) && !outcome.relegatedToThree.includes(i))
+    .concat(outcome.relegatedToTwo, outcome.promotedToTwo);
+  const divisionThree = career.divisions[3]
+    .filter((i) => !outcome.promotedToTwo.includes(i))
+    .concat(outcome.relegatedToThree);
+  career.divisions = { 1: divisionOne, 2: divisionTwo, 3: divisionThree };
+  career.division = divisionOne.includes(career.userTeamIndex) ? 1
+    : divisionTwo.includes(career.userTeamIndex) ? 2 : 3;
   career.season++;
   career.round = 0;
   career.finished = false;
   career.verdict = null;
   career.seasonOutcome = null;
   career.history = [];
-  career.fixtures = divisionFixtures(career.divisions[career.division], career.userTeamIndex);
-  career.otherFixtures = divisionFixtures(
-    career.divisions[career.division === 1 ? 2 : 1], null);
+  career.fixturesByDivision = {
+    1: divisionFixtures(career.divisions[1], career.division === 1 ? career.userTeamIndex : null),
+    2: divisionFixtures(career.divisions[2], career.division === 2 ? career.userTeamIndex : null),
+    3: divisionFixtures(career.divisions[3], career.division === 3 ? career.userTeamIndex : null),
+  };
+  career.fixtures = career.fixturesByDivision[career.division];
+  career.otherFixtures = career.fixturesByDivision[adjacentDivision(career.division)];
   career.objective = boardObjective(career.userTeamIndex, career.divisions[career.division], career.division);
   career.boardConfidence = clamp(Math.round((career.boardConfidence * 0.6 + 62 * 0.4) * 10) / 10, 15, 95);
   career.sponsor = null;
@@ -868,7 +932,7 @@ export function careerAwards(career) {
 }
 
 // Save/load via localStorage where available (offline, same device only).
-const SAVE_KEY = 'verdant-cup-career-v3';
+const SAVE_KEY = 'verdant-cup-career-v4';
 export function saveCareer(career) {
   try {
     if (typeof localStorage !== 'undefined') {
@@ -884,8 +948,9 @@ export function loadCareer() {
       const raw = localStorage.getItem(SAVE_KEY);
       if (!raw) return null;
       const career = JSON.parse(raw);
-      // A save from an older shape cannot drive the two-division career.
-      if (!career || !career.divisions || !career.academy || !career.setPieces) return null;
+      // A save from an older shape cannot drive the three-division career.
+      if (!career || !career.divisions || !career.divisions[3] ||
+          !career.fixturesByDivision || !career.academy || !career.setPieces) return null;
       return career;
     }
   } catch { /* corrupted save: start fresh */ }

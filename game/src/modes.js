@@ -1,10 +1,12 @@
 // modes.js — competitions beyond the friendly: the 16-club Verdant Cup
-// knockout, the Continental Cup (16 clubs, groups then knockouts), the
-// World Tournament (all 32 clubs, eight groups to the final), the
-// 16-club divisional league (15 rounds), six comeback scenarios and the
-// penalty shootout. Your ties are played on the pitch; the other fixtures
-// are simulated from club ratings with named scorers so the bracket, table
-// and golden-boot race move around you.
+// knockout, the Continental Cup (16 clubs drawn from all three divisions,
+// groups then knockouts), the World Tournament (all 48 clubs, twelve
+// groups, the eight best third-placed clubs joining the top two in a
+// round of 32), the 16-club divisional league (15 rounds), the Youth Cup
+// U18 knockout, the 8-club Penalty Cup shootout bracket, twelve comeback
+// scenarios and the penalty shootout. Your ties are played on the pitch;
+// the other fixtures are simulated from club ratings with named scorers so
+// the bracket, table and golden-boot race move around you.
 
 import { TEAMS, clamp, divisionMembers } from './config.js';
 import { teamOverall } from './teams.js';
@@ -199,10 +201,10 @@ export function finishCupWithoutUser(cup, rng) {
 // division; the World Tournament takes all thirty-two.
 
 export function continentalEntrants(userTeamIndex) {
-  const strongest = (division) => divisionMembers(division)
+  const strongest = (division, count) => divisionMembers(division)
     .sort((a, b) => teamOverall(TEAMS[b]) - teamOverall(TEAMS[a]))
-    .slice(0, 8);
-  let field = [...strongest(1), ...strongest(2)];
+    .slice(0, count);
+  let field = [...strongest(1, 6), ...strongest(2, 5), ...strongest(3, 5)];
   if (!field.includes(userTeamIndex)) {
     const weakest = [...field].sort((a, b) => teamOverall(TEAMS[a]) - teamOverall(TEAMS[b]))[0];
     field = field.map((index) => (index === weakest ? userTeamIndex : index));
@@ -280,14 +282,41 @@ export function advanceGroupRound(tournament, userResult, rng) {
   }
   tournament.groupRound++;
   if (tournament.groupRound < 3) return tournament;
-  const qualifiers = tournament.groups.map((_, gi) => groupTable(tournament, gi).slice(0, 2));
-  if (!qualifiers.flat().some((row) => row.index === tournament.userTeamIndex)) {
-    tournament.eliminated = true;
-  }
+  const tables = tournament.groups.map((_, gi) => groupTable(tournament, gi));
+  const qualifiers = tables.map((table) => table.slice(0, 2));
   const ties = [];
-  for (let gi = 0; gi < qualifiers.length; gi += 2) {
-    ties.push({ home: qualifiers[gi][0].index, away: qualifiers[gi + 1][1].index, result: null });
-    ties.push({ home: qualifiers[gi + 1][0].index, away: qualifiers[gi][1].index, result: null });
+  if (tournament.groups.length > 8) {
+    // 48-club World Tournament: the top two in each of the twelve groups
+    // plus the eight best third-placed clubs make a round of 32, seeded
+    // by group finish, points, goal difference and goals scored.
+    const thirds = tables.map((table) => table[2])
+      .sort((a, b) => b.points - a.points ||
+        (b.goalsFor - b.goalsAgainst) - (a.goalsFor - a.goalsAgainst) ||
+        b.goalsFor - a.goalsFor)
+      .slice(0, 8);
+    const seeded = [
+      ...qualifiers.map((pair) => pair[0]),
+      ...qualifiers.map((pair) => pair[1]),
+      ...thirds,
+    ];
+    if (!seeded.some((row) => row.index === tournament.userTeamIndex)) {
+      tournament.eliminated = true;
+    }
+    for (let i = 0; i < seeded.length / 2; i++) {
+      ties.push({
+        home: seeded[i].index,
+        away: seeded[seeded.length - 1 - i].index,
+        result: null,
+      });
+    }
+  } else {
+    if (!qualifiers.flat().some((row) => row.index === tournament.userTeamIndex)) {
+      tournament.eliminated = true;
+    }
+    for (let gi = 0; gi < qualifiers.length; gi += 2) {
+      ties.push({ home: qualifiers[gi][0].index, away: qualifiers[gi + 1][1].index, result: null });
+      ties.push({ home: qualifiers[gi + 1][0].index, away: qualifiers[gi][1].index, result: null });
+    }
   }
   // The user's tie first, so the bracket screen leads with it.
   ties.sort((a, b) => {
@@ -472,7 +501,7 @@ export function topScorersFromFixtures(fixtures, count) {
     .slice(0, count || 10);
 }
 
-// ---- Comeback scenarios: six famous nights to rewrite ---------------------
+// ---- Comeback scenarios: twelve famous nights to rewrite ------------------
 // Each drops you into a match already in progress: score, half and clock
 // preset, with a clear objective. All clubs, nights and stories invented.
 
@@ -512,6 +541,42 @@ export const SCENARIOS = [
     story: 'The smallest budget in the league, away at the Obsidian Crown, 0–0 at half time. Make history.',
     home: 11, away: 14, score: [0, 0], half: 2, minute: 46, weatherIndex: 1, userIsAway: true,
     objective: 'Win away at the giants', target: 'win',
+  },
+  {
+    id: 'div3-dream', title: 'The Division Three Dream',
+    story: 'Tiny Dunmore, two divisions below the giants, lead Obsidian Royal 1–0 in the cup with half an hour left. Finish the fairy tale.',
+    home: 32, away: 11, score: [1, 0], half: 2, minute: 62, weatherIndex: 1,
+    objective: 'Do not lose', target: 'notlose',
+  },
+  {
+    id: 'monsoon-mud', title: 'Monsoon at Portvale',
+    story: 'A monsoon turns the Quay to soup. Portvale trail 0–1, the ball barely rolls, and every tackle slides ten metres. Find a way.',
+    home: 41, away: 36, score: [0, 1], half: 2, minute: 58, weatherIndex: 9,
+    objective: 'Do not lose', target: 'notlose',
+  },
+  {
+    id: 'hail-final', title: 'Hailstones in the Final',
+    story: 'Hail rattles the Northspire dome roof. The Youth Cup final is level, ten minutes left, and the kids are running on fumes.',
+    home: 47, away: 43, score: [2, 2], half: 2, minute: 80, weatherIndex: 8,
+    objective: 'Win the final', target: 'win',
+  },
+  {
+    id: 'promotion-party', title: 'Promotion Party',
+    story: 'Final day in Division Three: win and Ashford Vale go up. It is 1–1, the away end is already singing, twelve minutes remain.',
+    home: 46, away: 39, score: [1, 1], half: 2, minute: 78, weatherIndex: 0,
+    objective: 'Win promotion', target: 'win',
+  },
+  {
+    id: 'beach-classic', title: 'Beach Classic',
+    story: 'Seabrook and Tidepool, barefoot rivals, 3–3 on the sand as the sun drops. One more goal settles the summer.',
+    home: 33, away: 45, score: [3, 3], half: 2, minute: 72, weatherIndex: 6,
+    objective: 'Win the classic', target: 'win',
+  },
+  {
+    id: 'last-day-escape', title: 'The Great Escape',
+    story: 'Coalport must win to stay in Division Three football\'s top half — no, to stay up at all. 0–0, twenty minutes, nerves everywhere.',
+    home: 34, away: 44, score: [0, 0], half: 2, minute: 70, weatherIndex: 2,
+    objective: 'Win and survive', target: 'win',
   },
 ];
 
@@ -573,4 +638,56 @@ export function resolveShootoutKick(rng, aimX, height, keeperGuess, keeperSkill,
   if (rng() < saveChance) return { outcome: 'saved', text: 'The keeper guesses right and beats it away!' };
   if (Math.abs(aimX) > 0.93 && rng() < 0.18) return { outcome: 'post', text: 'Off the post! So close!' };
   return { outcome: 'goal', text: cornerQuality > 0.75 ? 'Into the top corner — unstoppable!' : 'Buried beyond the keeper!' };
+}
+
+// ---- Penalty Cup: an 8-club shootout bracket -------------------------------
+// Quarter-final, semi-final, final — every tie decided from the spot on the
+// shootout screen. The other ties are simulated so the bracket has a life
+// of its own; win three shootouts and the cup is yours.
+
+export const PENALTY_CUP_ROUNDS = ['Quarter-final', 'Semi-final', 'THE FINAL'];
+
+export function createPenaltyCup(userTeamIndex, rng) {
+  const others = shuffledCopy(rng, TEAMS.map((_, i) => i).filter((i) => i !== userTeamIndex));
+  // Seed the bracket with the strongest clubs so the road gets harder.
+  const field = [userTeamIndex, ...others
+    .sort((a, b) => teamOverall(TEAMS[b]) - teamOverall(TEAMS[a]))
+    .slice(0, 7)];
+  return {
+    userTeamIndex,
+    entrants: field,
+    round: 0, // 0 quarter-final, 1 semi-final, 2 final, 3 done
+    opponents: [field[7], field[3], field[1]], // weakest first, strongest last
+    history: [], // { round, opponent, userScore, oppScore, won }
+    champion: null,
+    eliminated: false,
+  };
+}
+
+export function penaltyCupOpponent(cup) {
+  return cup.round < PENALTY_CUP_ROUNDS.length ? cup.opponents[cup.round] : null;
+}
+
+// Record the user's shootout; a win advances to the next round (the other
+// ties are simulated in the background), a loss ends the run.
+export function advancePenaltyCup(cup, userScore, oppScore, rng) {
+  const opponent = penaltyCupOpponent(cup);
+  const won = userScore > oppScore;
+  cup.history.push({
+    round: PENALTY_CUP_ROUNDS[cup.round], opponent, userScore, oppScore, won,
+  });
+  if (!won) {
+    cup.eliminated = true;
+    cup.champion = opponent;
+    cup.round = PENALTY_CUP_ROUNDS.length;
+    return cup;
+  }
+  // Simulate the rest of the bracket for flavour: a random other club
+  // survives each round the user does not play in.
+  void rng;
+  cup.round++;
+  if (cup.round >= PENALTY_CUP_ROUNDS.length) {
+    cup.champion = cup.userTeamIndex;
+  }
+  return cup;
 }

@@ -1,9 +1,10 @@
 // shots.js — deterministic screenshot scenes (?shot=cover|career|teams|
-// fulltime): real renders of the game's own code, staged at a chosen moment
+// menu|fulltime): real renders of the game's own code, staged at a chosen moment
 // for the hand-in screenshots. Loaded on demand, never during normal play.
 // Cover: a hero attacking moment under floodlights. Career: the manager's
-// office twelve rounds into season one. Teams: all 32 clubs in two
-// divisions. Full-time: the stats centre with its shot map.
+// office twelve rounds into season one of ten. Teams: Division One of the
+// 48 clubs across three divisions, tabs for the other two. Full-time: the
+// stats centre with its shot map.
 
 import { startMatch } from './match.js';
 import { anchorFor } from './ai.js';
@@ -26,10 +27,16 @@ function stagePlayersAtAnchors(M) {
 }
 
 export function stageShotScene(G, name) {
+  if (name === 'menu') {
+    G.screen = 'menu';
+    G.shotFreeze = true;
+    return;
+  }
   if (name === 'teams') {
     G.mode = 'career';
     G.userTeamIndex = 0;
     G.opponentIndex = 11;
+    G.teamTab = 1;
     G.screen = 'teams';
     G.shotFreeze = true;
     return;

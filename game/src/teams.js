@@ -1,4 +1,5 @@
-// teams.js — the eight formations, squad building from the 576-player
+// teams.js — the twelve 11v11 formations plus the futsal and beach-soccer
+// 5v5 shapes, squad building from the 864-player
 // database, benches and kickoff spots. Anchors are written for a team
 // attacking +x with its own goal at -x; the match mirrors them when a side
 // attacks the other way.
@@ -59,6 +60,47 @@ export const FORMATIONS = {
     ['MID', -24, -11, 8], ['MID', -27, 0, 6], ['MID', -24, 11, 7],
     ['MID', -12, 0, 10],
     ['FWD', -5, -7, 9], ['FWD', -5, 7, 11],
+  ],
+  '4-5-1': [
+    ['GK', -50.5, 0, 1],
+    ['DEF', -38, -17, 2], ['DEF', -41, -6, 4], ['DEF', -41, 6, 5], ['DEF', -38, 17, 3],
+    ['MID', -20, -19, 11], ['MID', -24, -8, 8], ['MID', -27, 0, 6], ['MID', -24, 8, 10], ['MID', -20, 19, 7],
+    ['FWD', -4, 0, 9],
+  ],
+  '5-4-1': [
+    ['GK', -50.5, 0, 1],
+    ['DEF', -36, -20, 2], ['DEF', -40, -10, 4], ['DEF', -42, 0, 5], ['DEF', -40, 10, 6], ['DEF', -36, 20, 3],
+    ['MID', -20, -18, 11], ['MID', -24, -6, 8], ['MID', -24, 6, 10], ['MID', -20, 18, 7],
+    ['FWD', -4, 0, 9],
+  ],
+  '3-4-2-1': [
+    ['GK', -50.5, 0, 1],
+    ['DEF', -40, -11, 4], ['DEF', -42, 0, 5], ['DEF', -40, 11, 3],
+    ['MID', -22, -20, 11], ['MID', -25, -7, 8], ['MID', -25, 7, 6], ['MID', -22, 20, 7],
+    ['MID', -12, -8, 10], ['MID', -12, 8, 10],
+    ['FWD', -4, 0, 9],
+  ],
+  '4-4-1-1': [
+    ['GK', -50.5, 0, 1],
+    ['DEF', -38, -17, 2], ['DEF', -41, -6, 4], ['DEF', -41, 6, 5], ['DEF', -38, 17, 3],
+    ['MID', -20, -18, 11], ['MID', -24, -6, 8], ['MID', -24, 6, 6], ['MID', -20, 18, 7],
+    ['MID', -11, 0, 10],
+    ['FWD', -4, 0, 9],
+  ],
+  // 5v5 variant shapes (futsal / beach soccer): a keeper, two defenders,
+  // a pivot midfielder and a target forward, anchored tighter to the
+  // middle so five players can still cover the ground between the goals.
+  'Futsal 2-1-1': [
+    ['GK', -48, 0, 1],
+    ['DEF', -26, -11, 4], ['DEF', -26, 11, 5],
+    ['MID', -10, 0, 8],
+    ['FWD', 0, 0, 9],
+  ],
+  'Beach 2-1-1': [
+    ['GK', -48, 0, 1],
+    ['DEF', -24, -14, 4], ['DEF', -24, 14, 5],
+    ['MID', -8, 0, 10],
+    ['FWD', 1, 0, 9],
   ],
 };
 

@@ -25,11 +25,43 @@ import { updateCarrierAI, updateOffBallAI, anchorFor, passingOptions, goalPositi
 import { playWhistle, playKick, playTackle, playPostClang, playSave, playGoalRoar, playCard, playBounce, setCrowdExcitement } from './audio.js';
 import * as input from './input.js';
 
+// Match variants beyond the standard 11v11: futsal and beach soccer play
+// 5v5 with no offside and rolling substitutes on their own surfaces, the
+// Youth Cup fields academy-aged squads (raw pace, greener technique) and
+// the Legends Exhibition brings every club's greats back at their peak.
+export const MATCH_VARIANTS = {
+  futsal: {
+    id: 'futsal', label: 'Futsal 5v5', formation: 'Futsal 2-1-1',
+    noOffside: true, maxSubs: 7, halfSecondsScale: 0.75, attrScale: 1.0,
+    weather: { id: 'futsal', label: 'Indoor Court', friction: 0.5, skid: 1.15, tackleSlide: 0.9, staminaDrain: 1.1, windX: 0 },
+    commentaryKind: 'futsal',
+  },
+  beach: {
+    id: 'beach', label: 'Beach Soccer 5v5', formation: 'Beach 2-1-1',
+    noOffside: true, maxSubs: 7, halfSecondsScale: 0.75, attrScale: 1.0,
+    weather: { id: 'beach', label: 'Beach Sand', friction: 0.78, skid: 0.85, tackleSlide: 0.8, staminaDrain: 1.5, windX: 1.0 },
+    commentaryKind: 'beach',
+  },
+  youth: {
+    id: 'youth', label: 'Youth Cup U18', formation: null,
+    noOffside: false, maxSubs: 5, halfSecondsScale: 0.85, attrScale: 0.9, paceBonus: 4,
+    weather: null, commentaryKind: 'youth',
+  },
+  legends: {
+    id: 'legends', label: 'Legends Exhibition', formation: null,
+    noOffside: false, maxSubs: 7, halfSecondsScale: 0.85, attrScale: 1.1, staminaPenalty: 6,
+    weather: null, commentaryKind: 'legends',
+  },
+};
+
 export function createGameState() {
   return {
     screen: 'menu', // menu | teams | match | cup | tournament | league | career | transfers | squad | academy | scouting | training | club | setpieces | tactics | shootout | scenarios | help
     menuIndex: 0,
-    mode: 'friendly', // friendly | cup | continental | world | league | career | shootout | scenarios
+    mode: 'friendly', // friendly | cup | continental | world | league | career | futsal | beach | youth | legends | shootout | penaltycup | scenarios
+    teamTab: 1, // division shown on the team-select screen
+    cupKind: 'cup', // cup | youth — which knockout the cup screen is showing
+    penaltyCup: null,
     userTeamIndex: 0,
     opponentIndex: 1,
     difficultyIndex: 2,
@@ -85,8 +117,13 @@ export function startMatch(G, options) {
   const homeDef = TEAMS[opts.home ?? G.userTeamIndex];
   const awayDef = TEAMS[opts.away ?? G.opponentIndex];
   const rng = opts.seed ? makeRng(opts.seed) : G.rng;
-  const userTactics = opts.tactics || (opts.demo ? tacticsForStyle(homeDef.style, homeDef.formation) : G.tactics);
-  const oppTactics = opts.opponentTactics || tacticsForStyle(awayDef.style, awayDef.formation);
+  const variant = opts.variant ? MATCH_VARIANTS[opts.variant] || null : null;
+  const baseUserTactics = opts.tactics || (opts.demo ? tacticsForStyle(homeDef.style, homeDef.formation) : G.tactics);
+  const baseOppTactics = opts.opponentTactics || tacticsForStyle(awayDef.style, awayDef.formation);
+  const userTactics = variant && variant.formation
+    ? { ...baseUserTactics, formation: variant.formation } : baseUserTactics;
+  const oppTactics = variant && variant.formation
+    ? { ...baseOppTactics, formation: variant.formation } : baseOppTactics;
   const homeSquad = buildSquad(homeDef, 0, rng, {
     formation: userTactics.formation, unavailable: opts.unavailable, roster: opts.roster,
   });
@@ -106,19 +143,21 @@ export function startMatch(G, options) {
       buildBench(homeDef, 0, homeSquad, opts.unavailable, opts.roster),
       buildBench(awayDef, 1, awaySquad, null),
     ],
+    variant,
+    noOffside: Boolean(variant && variant.noOffside),
     subsUsed: [0, 0],
-    maxSubs: 5,
+    maxSubs: variant ? variant.maxSubs : 5,
     ball: makeBall(),
     attackDir: [1, -1],
     score: [0, 0],
     half: 1,
-    halfSeconds: MATCH_LENGTHS[G.lengthIndex].halfSeconds,
+    halfSeconds: Math.round(MATCH_LENGTHS[G.lengthIndex].halfSeconds * (variant ? variant.halfSecondsScale : 1)),
     halfElapsed: 0,
     phase: 'kickoff',
     phaseT: 0,
     kickingTeam: 0,
     difficulty: DIFFICULTIES[G.difficultyIndex],
-    weather: WEATHERS[opts.weatherIndex ?? G.weatherIndex],
+    weather: (variant && variant.weather) || WEATHERS[opts.weatherIndex ?? G.weatherIndex],
     stats: freshStats(),
     scorers: [],
     highlights: [], // { minute, kind, team, text }
@@ -166,6 +205,17 @@ export function startMatch(G, options) {
     pressTimer: 0,
     switchCooldown: 0,
   };
+  if (variant && (variant.attrScale !== 1 || variant.paceBonus || variant.staminaPenalty)) {
+    for (const player of [...M.players, ...M.benches[0], ...M.benches[1]]) {
+      player.pace = clamp(Math.round(player.pace * variant.attrScale + (variant.paceBonus || 0)), 30, 99);
+      player.shoot = clamp(Math.round(player.shoot * variant.attrScale), 30, 99);
+      player.pass = clamp(Math.round(player.pass * variant.attrScale), 30, 99);
+      player.defend = clamp(Math.round(player.defend * variant.attrScale), 30, 99);
+      player.keeper = clamp(Math.round(player.keeper * variant.attrScale), 30, 99);
+      player.staminaAttr = clamp(player.staminaAttr - (variant.staminaPenalty || 0), 30, 99);
+      player.overall = clamp(Math.round(player.overall * variant.attrScale), 30, 99);
+    }
+  }
   G.match = M;
   if (opts.preset) applyScenarioPreset(M, opts.preset);
   setupKickoff(M, opts.preset && opts.preset.half === 2 ? 1 : 0, true);
@@ -180,6 +230,7 @@ export function startMatch(G, options) {
     say(M, opts.preset.story || 'The scenario is set. Make it count.');
   } else {
     say(M, kickoffCommentary(rng, homeDef.name, awayDef.name, M.stadium, M.weather.label));
+    if (variant) say(M, pickCommentary(rng, variant.commentaryKind));
   }
   showBanner(M, `${homeDef.short} v ${awayDef.short}`, M.contextLabel, 2.2);
   return M;
@@ -299,7 +350,7 @@ export function passTo(M, player, receiver, kind, exemptOffside) {
     team: player.team,
     kind,
     exempt: Boolean(exemptOffside) || kind === 'throw',
-    offsideIds: offsidePositionIds(M.players, ball, player.team, M.attackDir),
+    offsideIds: M.noOffside ? new Set() : offsidePositionIds(M.players, ball, player.team, M.attackDir),
     lineX: offsideLineX(M.players, ball, player.team, M.attackDir),
     positions: new Map(M.players.filter((p) => p.team === player.team).map((p) => [p.id, p.x])),
   };
@@ -320,7 +371,7 @@ export function passToPoint(M, player, tx, ty, kind) {
     team: player.team,
     kind,
     exempt: kind === 'throw',
-    offsideIds: offsidePositionIds(M.players, ball, player.team, M.attackDir),
+    offsideIds: M.noOffside ? new Set() : offsidePositionIds(M.players, ball, player.team, M.attackDir),
     lineX: offsideLineX(M.players, ball, player.team, M.attackDir),
     positions: new Map(M.players.filter((p) => p.team === player.team).map((p) => [p.id, p.x])),
   };
@@ -345,7 +396,7 @@ export function shootAt(M, player, aimY, power) {
   const speed = clamp(17 + power * 17 + (player.shoot - 75) * 0.12, 15, 38);
   const lift = clamp(power * power * 6.0 + dist * 0.04, 0.4, 7.0);
   const spin = (M.rng() - 0.5) * 0.24 * power;
-  ball.passInfo = { team: player.team, kind: 'shot', exempt: false, offsideIds: offsidePositionIds(M.players, ball, player.team, M.attackDir), lineX: offsideLineX(M.players, ball, player.team, M.attackDir) };
+  ball.passInfo = { team: player.team, kind: 'shot', exempt: false, offsideIds: M.noOffside ? new Set() : offsidePositionIds(M.players, ball, player.team, M.attackDir), lineX: offsideLineX(M.players, ball, player.team, M.attackDir) };
   strikeBall(ball, player, goal.x + M.attackDir[player.team] * 2, targetY, speed, lift, spin);
   M.passReceiver = null;
   M.passKind = 'shot';
@@ -822,7 +873,7 @@ function computeAssignments(M) {
       if (sorted[i].id !== M.activeId || M.demoMode) M.pressers.add(sorted[i].id);
     }
     if (sorted[pressCount]) M.secondPresser = sorted[pressCount].id;
-    M.offsideIds = offsidePositionIds(M.players, ball, ball.owner.team, M.attackDir);
+    M.offsideIds = M.noOffside ? new Set() : offsidePositionIds(M.players, ball, ball.owner.team, M.attackDir);
   } else {
     for (const team of [0, 1]) {
       const sorted = M.players

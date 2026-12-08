@@ -1,13 +1,14 @@
-// playtest.mjs — headless play-test for Verdant Cup Soccer v3 (Node, no
-// browser). Exercises every mode and system: the 576-player database across
-// 32 clubs and two divisions, eight formations, six tactical dials, full AI
-// matches in all weathers with the stats centre (shot map, heatmap,
-// momentum graph), VAR reviews and offside replays, the cup, the
-// Continental Cup and 32-club World Tournament group stages, the league, a
-// whole five-season manager career (promotion/relegation, academy,
-// scouting, training, sponsor, tickets, stadium, set-piece designer,
-// transfers/injuries/bans), scenarios, the shootout, substitutions, goal
-// replays and commentary.
+// playtest.mjs — headless play-test for Verdant Cup Soccer v4 (Node, no
+// browser). Exercises every mode and system: the 864-player database across
+// 48 clubs and three divisions, twelve formations, six tactical dials, full
+// AI matches in all ten weathers with the stats centre (shot map, heatmap,
+// momentum graph), VAR reviews and offside replays, the cup, the Youth Cup,
+// futsal and beach-soccer 5v5 variants, the legends exhibition, the
+// Continental Cup and 48-club World Tournament group stages, the league, a
+// whole ten-season manager career (promotion/relegation at both boundaries,
+// academy, scouting, training, sponsor, tickets, stadium, set-piece
+// designer, transfers/injuries/bans), twelve scenarios, the shootout, the
+// Penalty Cup, achievements, substitutions, goal replays and commentary.
 // Run: node tests/playtest.mjs   (exit code 1 on any failure)
 
 import { TEAMS, DIFFICULTIES, WEATHERS, GAME_MODES, makeRng } from '../game/src/config.js';
@@ -27,15 +28,18 @@ import {
   groupTable, continentalEntrants,
   createLeague, advanceLeague, leagueUserFixture, leagueTable,
   SCENARIOS, scenarioSucceeded, createShootout, shootoutDecided, resolveShootoutKick,
-  simulateResult,
+  simulateResult, createPenaltyCup, penaltyCupOpponent, advancePenaltyCup,
 } from '../game/src/modes.js';
+import {
+  ACHIEVEMENTS, achievementsForMatch, achievementsForCareer,
+} from '../game/src/achievements.js';
 import {
   createCareer, advanceCareerRound, careerUserFixture, careerTable,
   otherDivisionTable, buyPlayer, sellPlayer, unavailablePlayers, careerAwards,
   CAREER_ROUNDS, CAREER_SEASONS, startNextSeason, promoteAcademyPlayer,
   trainAcademy, signScoutedPlayer, refreshScoutReports, setTraining,
   chooseSponsor, setTicketLevel, upgradeStadium, careerCapacity,
-  defaultSetPieceSpots,
+  defaultSetPieceSpots, divisionTable, TRAINING_FOCUSES, SET_PIECE_ROUTINES,
 } from '../game/src/career.js';
 import {
   createGameState, startMatch, updateMatch, matchSummary,
@@ -56,12 +60,13 @@ function check(name, condition, detail) {
 }
 
 console.log('— Content counts —');
-check('32 clubs in two divisions of 16', TEAMS.length === 32 &&
+check('48 clubs in three divisions of 16', TEAMS.length === 48 &&
   TEAMS.filter((t) => t.division === 1).length === 16 &&
-  TEAMS.filter((t) => t.division === 2).length === 16);
-check('32 stadiums, all named and distinct',
-  new Set(TEAMS.map((t) => t.stadium)).size === 32);
-check('576 named players (32 x 18)', TOTAL_PLAYERS === 576 && allPlayers().length === 576);
+  TEAMS.filter((t) => t.division === 2).length === 16 &&
+  TEAMS.filter((t) => t.division === 3).length === 16);
+check('48 stadiums, all named and distinct',
+  new Set(TEAMS.map((t) => t.stadium)).size === 48);
+check('864 named players (48 x 18)', TOTAL_PLAYERS === 864 && allPlayers().length === 864);
 check('every player carries a scouting potential >= overall',
   allPlayers().every((p) => p.potential >= p.overall && p.potential <= 97));
 check('every player has 6 attributes, age, value, wage',
@@ -70,15 +75,15 @@ check('every player has 6 attributes, age, value, wage',
     p.attributes.keeping > 0 && p.age >= 17 && p.value > 0 && p.wage > 0 && p.fullName.includes(' ')));
 check('no duplicate names inside a squad',
   TEAMS.every((_, i) => new Set(clubRoster(i).map((p) => p.fullName)).size === SQUAD_SIZE));
-check('8 game modes', GAME_MODES.length === 8);
-check('8 formations, each 11 anchors', FORMATION_NAMES.length === 8 &&
+check('13 game modes', GAME_MODES.length === 13);
+check('12 formations, each 11 anchors', FORMATION_NAMES.length === 12 &&
   FORMATION_NAMES.every((f) => FORMATIONS[f].length === 11));
 check('6 tactical dials', TACTIC_DIALS.length === 6);
 check('5 difficulties', DIFFICULTIES.length === 5);
-check('8 weathers', WEATHERS.length === 8);
+check('10 weathers', WEATHERS.length === 10);
 check(`commentary bank large (${COMMENTARY_LINE_COUNT} lines, ${COMMENTARY_EVENT_KINDS} kinds)`,
-  COMMENTARY_LINE_COUNT >= 200 && COMMENTARY_EVENT_KINDS >= 30);
-check('6 scenarios', SCENARIOS.length === 6);
+  COMMENTARY_LINE_COUNT >= 270 && COMMENTARY_EVENT_KINDS >= 37);
+check('12 scenarios', SCENARIOS.length === 12);
 check('star players and top-20 board resolve',
   starPlayer(0).overall > 70 && topPlayers(20).length === 20);
 
@@ -120,7 +125,7 @@ for (let w = 0; w < WEATHERS.length; w++) {
   G.rng = makeRng(100 + w);
   G.difficultyIndex = w % DIFFICULTIES.length;
   const M = startMatch(G, {
-    home: (w * 4) % 32, away: (w * 4 + 13) % 32, demo: true, mode: 'friendly',
+    home: (w * 4) % 48, away: (w * 4 + 13) % 48, demo: true, mode: 'friendly',
     seed: 500 + w * 31, weatherIndex: w,
   });
   let steps = 0;
@@ -129,7 +134,7 @@ for (let w = 0; w < WEATHERS.length; w++) {
   check(`${WEATHERS[w].label}: match ends ${M.score.join('–')}, xG ${M.stats.xg.join('/')}`,
     M.phase === 'fulltime' && M.stats.shots[0] + M.stats.shots[1] > 0);
 }
-check(`goals flow across weathers (${totalGoals} in 8 matches)`, totalGoals >= 6);
+check(`goals flow across weathers (${totalGoals} in 10 matches)`, totalGoals >= 6);
 
 console.log('— Substitutions, mentality, replay, MOTM —');
 {
@@ -200,7 +205,7 @@ console.log('— Stats centre, VAR and set-piece design in a live match —');
     const g2 = createGameState();
     g2.rng = makeRng(seed * 131);
     const m2 = startMatch(g2, {
-      home: seed % 32, away: (seed + 17) % 32, demo: true, mode: 'friendly',
+      home: seed % 48, away: (seed + 17) % 48, demo: true, mode: 'friendly',
       seed: seed * 131, weatherIndex: 1,
     });
     let guard = 0;
@@ -240,7 +245,7 @@ console.log('— Verdant Cup: 16 clubs, four rounds —');
 console.log('— Continental Cup and World Tournament: groups to final —');
 for (const [kind, user, groupCount, entrantCount] of [
   ['continental', 25, 4, 16],
-  ['world', 20, 8, 32],
+  ['world', 20, 12, 48],
 ]) {
   const rng = makeRng(kind === 'world' ? 900 : 800);
   const tournament = createGroupTournament(kind, user, rng);
@@ -259,7 +264,8 @@ for (const [kind, user, groupCount, entrantCount] of [
     tournament.groups.every((_, gi) => groupTable(tournament, gi)
       .every((row) => row.played === 3)));
   check(`${kind}: knockout bracket built (${tournament.bracket.roundNames.join(' → ')})`,
-    Boolean(tournament.bracket) && tournament.bracket.rounds[0].length === groupCount);
+    Boolean(tournament.bracket) &&
+    tournament.bracket.rounds[0].length === (kind === 'world' ? 16 : groupCount));
   let guard = 0;
   while (tournament.champion === null && guard++ < 8) {
     const tie = tournamentUserTie(tournament);
@@ -273,8 +279,10 @@ for (const [kind, user, groupCount, entrantCount] of [
   check(`${kind}: a champion is crowned (${TEAMS[tournament.champion].name})`,
     tournament.champion !== null && tournament.stage === 'done');
 }
-check('continental invites the strongest of both divisions',
-  continentalEntrants(0).length === 16);
+check('continental invites the strongest of all three divisions',
+  continentalEntrants(0).length === 16 &&
+  [1, 2, 3].every((d) => continentalEntrants(0)
+    .some((i) => TEAMS[i].division === d)));
 
 console.log('— League: 15 rounds in your division, full table —');
 {
@@ -337,11 +345,14 @@ console.log('— Manager Career: a whole 30-round season —');
   check('unavailable set is a Set', unavailablePlayers(career) instanceof Set);
   console.log(`    verdict: ${career.verdict}`);
   console.log(`    budget end: ${career.budget.toFixed(1)}m · board: ${career.boardConfidence}`);
-  check('other division played its 30 rounds too',
-    otherDivisionTable(career).every((row) => row.played === 30));
-  check('promotion and relegation settled (3 up, 3 down)',
-    career.seasonOutcome.promotedClubs.length === 3 &&
-    career.seasonOutcome.relegatedClubs.length === 3);
+  check('other divisions played their 30 rounds too',
+    otherDivisionTable(career).every((row) => row.played === 30) &&
+    divisionTable(career, 3).every((row) => row.played === 30));
+  check('promotion and relegation settled at both boundaries (3+3 up, 3+3 down)',
+    career.seasonOutcome.promotedClubs.length === 6 &&
+    career.seasonOutcome.relegatedClubs.length === 6 &&
+    career.seasonOutcome.promotedToOne.length === 3 &&
+    career.seasonOutcome.promotedToTwo.length === 3);
 }
 
 console.log('— Manager Career: academy, scouting, training, club, set pieces —');
@@ -350,10 +361,10 @@ console.log('— Manager Career: academy, scouting, training, club, set pieces �
   const career = createCareer(31, rng); // Division Two start, big budget
   check('starts in Division Two with promotion objective',
     career.division === 2 && career.objective.label.includes('promotion'));
-  check('academy intake of 6 prospects with potential',
-    career.academy.length === 6 &&
+  check('academy intake of 8 prospects with potential',
+    career.academy.length === 8 &&
     career.academy.every((y) => y.potential > y.overall && y.age <= 18));
-  check('8 graded scout reports', career.scouts.length === 8 &&
+  check('12 graded scout reports', career.scouts.length === 12 &&
     career.scouts.every((r) => ['A', 'B', 'C'].includes(r.grade)));
   check('3 sponsor offers on the desk', career.sponsorOffers.length === 3);
   const budget0 = career.budget;
@@ -371,7 +382,7 @@ console.log('— Manager Career: academy, scouting, training, club, set pieces �
     signScoutedPlayer(career, 0, rng).ok &&
     career.squad.some((p) => p.rosterId === scoutTarget.rosterId));
   check('fresh scouting sweep refreshes reports', refreshScoutReports(career, rng).ok &&
-    career.scouts.length === 8);
+    career.scouts.length === 12);
   setTraining(career, 'attack', 2);
   check('training plan set', career.training.focus === 'attack' &&
     career.training.intensity === 2);
@@ -396,7 +407,7 @@ console.log('— Manager Career: academy, scouting, training, club, set pieces �
   check('sponsor weekly income flowed', career.finances.sponsor > 0);
 }
 
-console.log('— Manager Career: five seasons, promotion and relegation —');
+console.log('— Manager Career: ten seasons, promotion and relegation —');
 {
   const rng = makeRng(60606);
   const career = createCareer(31, rng); // Glacier South, Division Two
@@ -421,17 +432,18 @@ console.log('— Manager Career: five seasons, promotion and relegation —');
       const next = startNextSeason(career, rng);
       check(`season ${seasonsPlayed + 1} starts (${next.reason})`,
         next.ok && career.round === 0 && !career.finished &&
-        career.divisions[1].length === 16 && career.divisions[2].length === 16);
+        career.divisions[1].length === 16 && career.divisions[2].length === 16 &&
+        career.divisions[3].length === 16);
       check('divisions recomposed by promotion/relegation',
         divisionsBefore.some((i) => !career.divisions[1].includes(i)) ||
-        career.seasonHistory[seasonsPlayed - 1].promotedClubs.length === 3);
+        career.seasonHistory[seasonsPlayed - 1].promotedClubs.length === 6);
       check('squad aged, academy refreshed',
         career.academy.length >= 6 && career.squad.length >= 15);
     }
   }
-  check('five seasons judged, career over',
-    career.careerOver && career.seasonHistory.length === CAREER_SEASONS);
-  check('final verdict summarises the career', career.verdict.includes('Five seasons judged'));
+  check('ten seasons judged, career over',
+    career.careerOver && career.seasonHistory.length === CAREER_SEASONS && CAREER_SEASONS === 10);
+  check('final verdict summarises the career', career.verdict.includes('Ten seasons judged'));
   console.log(`    ${career.verdict}`);
 }
 
@@ -482,6 +494,86 @@ console.log('— Commentary context —');
   const line = goalCommentary(makeRng(3), 'Ada Alder', 'Verdant Rovers', [2, 1], 78, 'The Verdant Bowl');
   check('goal line weaves scorer, minute, stadium',
     line.includes('Ada Alder') && line.includes('78') && line.includes('Verdant Bowl'));
+}
+
+console.log('— Variants: futsal 5v5, beach 5v5, youth, legends —');
+for (const variant of ['futsal', 'beach', 'youth', 'legends']) {
+  const G = createGameState();
+  G.rng = makeRng(1234);
+  const M = startMatch(G, {
+    home: 0, away: 11, demo: true, mode: variant, variant, seed: 1234,
+  });
+  const perTeam = M.players.filter((pl) => pl.team === 0).length;
+  check(`${variant}: ${perTeam} starters per team`,
+    perTeam === (variant === 'futsal' || variant === 'beach' ? 5 : 11));
+  let steps = 0;
+  while (M.phase !== 'fulltime' && steps++ < 60 * 400) updateMatch(M, 1 / 60);
+  check(`${variant}: plays to full time (${M.score.join('–')}, shots ${M.stats.shots.join('/')})`,
+    M.phase === 'fulltime' && M.stats.shots[0] + M.stats.shots[1] > 0);
+  if (variant === 'futsal' || variant === 'beach') {
+    check(`${variant}: no offside law`, M.noOffside === true &&
+      M.stats.offsides[0] + M.stats.offsides[1] === 0 && M.maxSubs === 7);
+  }
+}
+
+console.log('— Youth Cup bracket and Penalty Cup —');
+{
+  const rng = makeRng(555);
+  const youthCup = createCup(40, rng); // a Division Three academy invited in
+  check('youth cup field of 16 academies', youthCup.entrants.length === 16 &&
+    youthCup.entrants.includes(40));
+  finishCupWithoutUser(youthCup, rng);
+  check('youth cup crowns a champion', youthCup.champion !== null);
+
+  const penaltyCup = createPenaltyCup(0, rng);
+  check('penalty cup: 8 clubs, three rounds to win',
+    penaltyCup.entrants.length === 8 && penaltyCup.opponents.length === 3 &&
+    penaltyCupOpponent(penaltyCup) !== null);
+  advancePenaltyCup(penaltyCup, 4, 2, rng);
+  advancePenaltyCup(penaltyCup, 5, 4, rng);
+  check('penalty cup: two wins reach the final', penaltyCup.round === 2 &&
+    penaltyCup.champion === null);
+  advancePenaltyCup(penaltyCup, 3, 2, rng);
+  check('penalty cup: third win lifts the cup', penaltyCup.champion === 0 &&
+    penaltyCup.history.length === 3);
+  const lostCup = createPenaltyCup(0, makeRng(556));
+  advancePenaltyCup(lostCup, 2, 4, rng);
+  check('penalty cup: a loss ends the run', lostCup.eliminated === true);
+}
+
+console.log('— Achievements and career depth —');
+{
+  check('24 achievements defined', ACHIEVEMENTS.length === 24 &&
+    new Set(ACHIEVEMENTS.map((a) => a.id)).size === 24);
+  const earned = achievementsForMatch({
+    score: [5, 0], mode: 'futsal', varChecks: 1,
+    scorers: [
+      { team: 0, name: 'Ada' }, { team: 0, name: 'Ada' }, { team: 0, name: 'Ada' },
+    ],
+    stats: { xg: [3.4, 0.2] },
+  });
+  check('match achievements evaluate (hat-trick, rout, futsal, xG, VAR)',
+    ['hat-trick-hero', 'five-star', 'rout', 'clean-sheet', 'futsal-winner',
+      'xg-darlings', 'var-survivor'].every((id) => earned.includes(id)));
+  check('7 training focuses, 6+6 set-piece routines',
+    TRAINING_FOCUSES.length === 7 &&
+    SET_PIECE_ROUTINES.corner.length === 6 &&
+    SET_PIECE_ROUTINES.freekick.length === 6);
+  const rng = makeRng(888);
+  const div3Career = createCareer(41, rng); // Portvale, Division Three
+  check('career can start in Division Three with a promotion objective',
+    div3Career.division === 3 && div3Career.objective.label.includes('promotion') &&
+    div3Career.divisions[3].length === 16);
+  const careerEarned = achievementsForCareer({
+    division: 1, careerOver: true,
+    seasonHistory: [
+      { division: 3, position: 1, promoted: true },
+      { division: 1, position: 1, promoted: false },
+    ],
+  });
+  check('career achievements evaluate (promotion, long climb, title, decade)',
+    ['promotion', 'div3-to-div1', 'career-title', 'decade-manager']
+      .every((id) => careerEarned.includes(id)));
 }
 
 console.log(`\n${passed} passed, ${failed} failed`);
