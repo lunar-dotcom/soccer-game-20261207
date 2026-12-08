@@ -63,6 +63,10 @@ export function stepBall(ball, dt, weather) {
     }
     ball.spin *= Math.pow(0.4, dt);
   }
+  // Crosswind bends a flying ball sideways (storm and wind weathers).
+  if (weather && weather.windX && ball.z > 0.3) {
+    ball.vy += weather.windX * dt;
+  }
   ball.x += ball.vx * dt;
   ball.y += ball.vy * dt;
   ball.rotation += ballSpeed(ball) * dt * 2.4;
@@ -184,12 +188,16 @@ export function movePlayerToward(player, targetX, targetY, dt, options) {
     player.dir = turnToward(player.dir, Math.atan2(player.vy, player.vx), dt * 9);
     player.runPhase += dt * (4 + speed * 1.55);
   }
-  // Sprinting drains the tank; jogging and standing refill it.
+  // Sprinting drains the tank; jogging and standing refill it. The stamina
+  // attribute and the weather (heatwave!) decide how fast the tank empties.
+  const staminaAttr = player.staminaAttr || 76;
+  const drainScale = (1.35 - staminaAttr / 130) * (opts.staminaDrain || 1);
   if (opts.sprint && speed > topSpeed * 0.7) {
-    player.stamina = clamp(player.stamina - dt * 0.16, 0.12, 1);
+    player.stamina = clamp(player.stamina - dt * 0.16 * drainScale, 0.12, 1);
   } else {
-    player.stamina = clamp(player.stamina + dt * 0.045, 0, 1);
+    player.stamina = clamp(player.stamina + dt * 0.045 * (0.7 + staminaAttr / 160), 0, 1);
   }
+  player.distanceCovered = (player.distanceCovered || 0) + speed * dt;
   return dist;
 }
 

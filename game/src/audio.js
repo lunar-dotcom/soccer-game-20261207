@@ -12,6 +12,7 @@ export function ensureAudio() {
     if (ctx.state === 'suspended') ctx.resume();
     return ctx;
   }
+  if (typeof window === 'undefined') return null; // headless play-tests
   const AC = window.AudioContext || window.webkitAudioContext;
   if (!AC) return null;
   ctx = new AC();

@@ -1,9 +1,18 @@
-// ai.js — team shape, pressing, marking, goalkeeping and carrier decisions.
+// ai.js — team shape, pressing, marking, goalkeeping and carrier decisions,
+// all bent by each side's tactics sheet (mentality, pressing, tempo, width,
+// passing style, defensive line — see tactics.js).
 // The match executes the chosen actions (pass, shoot, tackle) so this module
 // only decides where players run and what the ball carrier tries next.
 
 import { PITCH, clamp } from './config.js';
 import { movePlayerToward } from './physics.js';
+import { tacticModifiers } from './tactics.js';
+
+// The modifiers for one side of this match (cached on the match object).
+export function modsFor(G, team) {
+  if (!G.tacticMods) return tacticModifiers(null);
+  return G.tacticMods[team];
+}
 
 export function goalPosition(G, team) {
   // The goal this team attacks.
@@ -24,11 +33,15 @@ export function anchorFor(player, G) {
   const ball = G.ball;
   const attacking = teamHasBall(G, player.team);
   const ballProgress = (ball.x * dir) / PITCH.halfLength; // -1 own goal .. 1 theirs
+  const mods = modsFor(G, player.team);
   let x = player.homeX;
-  let y = player.homeY;
+  let y = player.homeY * mods.widthScale;
   // Block shift: forwards stay higher, defenders step up with the ball.
+  // Mentality slides the whole block; the defensive line moves the back four.
   const shift = ballProgress * (player.role === 'DEF' ? 13 : player.role === 'MID' ? 11 : 7);
-  x += shift + (attacking ? 7 : -3);
+  x += shift + (attacking ? 7 : -3) + mods.anchorShift;
+  if (player.role === 'DEF') x += mods.lineHeight;
+  if (player.role === 'FWD') x += mods.forwardPush;
   y += (ball.y * dir) * (player.role === 'GK' ? 0.08 : 0.24);
   // Full-backs overlap when their side has the ball in the final third.
   if (attacking && player.role === 'DEF' && Math.abs(player.homeY) > 14 && ballProgress > 0.15) {
@@ -45,7 +58,7 @@ export function anchorFor(player, G) {
   }
   // Wingers hug the touchline to stretch a defence.
   if (attacking && Math.abs(player.homeY) >= 16 && player.role !== 'DEF') {
-    y = Math.sign(player.homeY) * 26;
+    y = Math.sign(player.homeY) * 26 * mods.widthScale;
   }
   return {
     x: clamp(x * dir, -PITCH.halfLength + 1.5, PITCH.halfLength - 1.5),
@@ -75,6 +88,7 @@ function openness(G, player) {
 // not standing offside. The carrier picks from the best few.
 export function passingOptions(G, carrier) {
   const dir = G.attackDir[carrier.team];
+  const mods = modsFor(G, carrier.team);
   const options = [];
   for (const mate of G.players) {
     if (mate.team !== carrier.team || mate === carrier || mate.sentOff) continue;
@@ -82,7 +96,7 @@ export function passingOptions(G, carrier) {
     if (dist < 3 || dist > 46) continue;
     const forward = (mate.x - carrier.x) * dir;
     const open = Math.min(openness(G, mate), 14);
-    let score = forward * 1.55 + open * 1.7 - dist * 0.3;
+    let score = forward * 1.55 * mods.passForwardBonus + open * 1.7 * mods.passSafetyBonus - dist * 0.3;
     if (mate.role === 'GK') score -= 26; // only as a last resort
     if (mate.role === 'FWD') score += 5;
     if (G.offsideIds && G.offsideIds.has(mate.id)) score -= 60;
@@ -99,14 +113,15 @@ export function updateCarrierAI(player, G, dt, actions) {
   const goal = goalPosition(G, player.team);
   const distToGoal = Math.hypot(goal.x - player.x, goal.y - player.y);
   const pressure = nearestOpponent(G, player);
-  player.aiThinkT -= dt * G.difficulty.aiReaction;
+  const mods = modsFor(G, player.team);
+  player.aiThinkT -= dt * G.difficulty.aiReaction * mods.tempoScale;
 
   if (player.aiThinkT <= 0) {
-    player.aiThinkT = 0.28 + G.rng() * 0.3;
+    player.aiThinkT = (0.28 + G.rng() * 0.3) / mods.tempoScale;
     const wideAndDeep = Math.abs(player.y) > 17 && player.x * dir > 30;
-    const shootingRange = distToGoal < 34 && Math.abs(player.y) < 21;
+    const shootingRange = distToGoal < 38 && Math.abs(player.y) < 23;
     const shootChance = shootingRange
-      ? clamp((38 - distToGoal) / 20, 0.22, 0.95) * G.difficulty.aiAccuracy
+      ? clamp((42 - distToGoal) / 20, 0.26, 0.97) * G.difficulty.aiAccuracy
       : 0;
     if (G.rng() < shootChance && player.kickCooldown <= 0) {
       const aimY = (G.rng() < 0.5 ? -1 : 1) * (1.8 + G.rng() * 1.5);
@@ -114,17 +129,17 @@ export function updateCarrierAI(player, G, dt, actions) {
       actions.shoot(player, aimY, power);
       return;
     }
-    const mustPass = pressure.dist < 2.9;
+    const mustPass = pressure.dist < 2.45;
     const options = passingOptions(G, player);
     const best = options[0];
-    const spaceToDrive = pressure.dist > 7.5 && distToGoal < 58;
+    const spaceToDrive = pressure.dist > 6 && distToGoal < 62;
     if (best && (mustPass || wideAndDeep ||
         (!spaceToDrive && best.forward > 8 && G.rng() < 0.62) ||
         (spaceToDrive && best.forward > 17 && G.rng() < 0.5) ||
         G.rng() < 0.08)) {
       const kind = wideAndDeep && best.mate.role === 'FWD'
         ? 'cross'
-        : best.forward > 12 && openness(G, best.mate) > 6
+        : best.forward > 12 && openness(G, best.mate) > 6 && G.rng() < mods.throughBallAppetite + 0.35
           ? 'through'
           : 'pass';
       actions.pass(player, best.mate, kind);
@@ -226,7 +241,8 @@ export function updateOffBallAI(player, G, dt, actions) {
       });
       // Lunge when close and facing the ball.
       const dist = Math.hypot(carrier.x - player.x, carrier.y - player.y);
-      if (dist < 1.85 && player.tackleCooldown <= 0 && G.rng() < dt * (0.5 + G.difficulty.press * 0.65)) {
+      const pressRate = (0.5 + G.difficulty.press * 0.65) * modsFor(G, player.team).pressIntensity;
+      if (dist < 1.85 && player.tackleCooldown <= 0 && G.rng() < dt * pressRate) {
         actions.tackle(player);
       }
       return;

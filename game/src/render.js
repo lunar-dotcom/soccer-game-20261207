@@ -1,5 +1,6 @@
-// render.js — painting the ground: striped pitch and markings, crowd and
-// ad boards, goals with nets, animated players, the ball, weather and light.
+// render.js — painting the ground: sixteen stadiums (roof, capacity crowd,
+// pitch tint), striped pitch and markings, ad boards, goals with nets,
+// animated players, the ball, and eight weathers of light and air.
 
 import {
   VIEW, PITCH, SCREEN, SPONSORS, clamp,
@@ -56,9 +57,16 @@ export function drawStadium(ctx, M, time) {
     sky.addColorStop(0, '#0a1626');
     sky.addColorStop(0.4, '#10233a');
     sky.addColorStop(1, '#08130d');
-  } else if (weather === 'rain') {
-    sky.addColorStop(0, '#33424e');
-    sky.addColorStop(1, '#1c2a24');
+  } else if (weather === 'rain' || weather === 'storm') {
+    sky.addColorStop(0, weather === 'storm' ? '#1d2733' : '#33424e');
+    sky.addColorStop(1, '#16211c');
+  } else if (weather === 'snow') {
+    sky.addColorStop(0, '#b9c9d4');
+    sky.addColorStop(1, '#5d7268');
+  } else if (weather === 'heat') {
+    sky.addColorStop(0, '#f7c873');
+    sky.addColorStop(0.4, '#cfe0b8');
+    sky.addColorStop(1, '#2c5a3a');
   } else if (weather === 'fog') {
     sky.addColorStop(0, '#9fb4a8');
     sky.addColorStop(1, '#5f7a6a');
@@ -71,6 +79,7 @@ export function drawStadium(ctx, M, time) {
   ctx.fillRect(0, 0, VIEW.width, VIEW.height);
 
   drawCrowd(ctx, M, time);
+  drawRoof(ctx, M);
   drawAdBoards(ctx, M, time);
   drawPitch(ctx, M);
   drawGoals(ctx, M, false);
@@ -117,7 +126,7 @@ function drawCrowd(ctx, M, time) {
     ctx.fill();
   }
   // Floodlight pylons.
-  if (M.weather.id === 'night' || M.weather.id === 'rain') {
+  if (['night', 'rain', 'storm', 'snow'].includes(M.weather.id)) {
     for (const fx of [46, VIEW.width - 46]) {
       ctx.fillStyle = '#1b2733';
       ctx.fillRect(fx - 3, 58, 6, 46);
@@ -133,6 +142,39 @@ function drawCrowd(ctx, M, time) {
         ctx.fill();
       }
     }
+  }
+}
+
+// Stadium architecture: a full dome ring, a partial roof over the main
+// stand, or open sky — plus the ground's name on the fascia.
+function drawRoof(ctx, M) {
+  const roof = M.teamDefs[0].roof;
+  if (roof === 'dome') {
+    ctx.save();
+    ctx.strokeStyle = 'rgba(190,220,255,0.5)';
+    ctx.lineWidth = 3;
+    for (let i = 0; i < 5; i++) {
+      ctx.beginPath();
+      ctx.ellipse(VIEW.width / 2, 118, 240 + i * 105, 34 + i * 9, 0, Math.PI, Math.PI * 2);
+      ctx.stroke();
+    }
+    ctx.fillStyle = 'rgba(160,200,240,0.10)';
+    ctx.fillRect(0, SCREEN.hudHeight, VIEW.width, 46);
+    ctx.restore();
+  } else if (roof === 'partial') {
+    ctx.save();
+    ctx.fillStyle = 'rgba(20,38,54,0.88)';
+    ctx.beginPath();
+    ctx.moveTo(120, SCREEN.hudHeight);
+    ctx.lineTo(VIEW.width - 120, SCREEN.hudHeight);
+    ctx.lineTo(VIEW.width - 190, SCREEN.hudHeight + 20);
+    ctx.lineTo(190, SCREEN.hudHeight + 20);
+    ctx.closePath();
+    ctx.fill();
+    ctx.strokeStyle = 'rgba(255,209,102,0.7)';
+    ctx.lineWidth = 2;
+    ctx.stroke();
+    ctx.restore();
   }
 }
 
@@ -171,11 +213,13 @@ function drawPitch(ctx, M) {
   const stripeW = (SCREEN.pitchRight - SCREEN.pitchLeft) / stripes;
   for (let i = 0; i < stripes; i++) {
     const light = i % 2 === 0;
-    ctx.fillStyle = weather === 'night'
-      ? (light ? '#1f7a3d' : '#1a6a34')
-      : weather === 'rain'
-        ? (light ? '#237a3f' : '#1d6a36')
-        : (light ? '#2f9e4f' : '#278a43');
+    ctx.fillStyle = weather === 'snow'
+      ? (light ? '#cfe3d8' : '#bcd4c6')
+      : weather === 'night' || weather === 'storm'
+        ? (light ? shade(M.teamDefs[0].pitchTint, -18) : shade(M.teamDefs[0].pitchTint, -34))
+        : weather === 'rain'
+          ? (light ? shade(M.teamDefs[0].pitchTint, -10) : shade(M.teamDefs[0].pitchTint, -24))
+          : (light ? M.teamDefs[0].pitchTint : shade(M.teamDefs[0].pitchTint, -16));
     ctx.fillRect(SCREEN.pitchLeft + i * stripeW, SCREEN.pitchTop, stripeW + 1, SCREEN.pitchBottom - SCREEN.pitchTop);
   }
   // Worn patches in the goalmouths and centre.
@@ -261,6 +305,15 @@ function drawPitch(ctx, M) {
   ctx.fillStyle = '#ffffff';
   ctx.fillText('VC', midX, midY + 15);
   ctx.restore();
+}
+
+// Lighten/darken a hex colour by an amount, for pitch stripes per stadium.
+function shade(hex, amount) {
+  const n = parseInt(hex.slice(1), 16);
+  const r = clamp((n >> 16) + amount, 0, 255);
+  const g = clamp(((n >> 8) & 255) + amount, 0, 255);
+  const b = clamp((n & 255) + amount, 0, 255);
+  return `rgb(${r},${g},${b})`;
 }
 
 function line(ctx, x1, y1, x2, y2) {
@@ -577,6 +630,53 @@ export function drawAtmosphere(ctx, M, time) {
       ctx.fillStyle = fog;
       ctx.fillRect(0, fy - 55, VIEW.width, 110);
     }
+  } else if (weather === 'snow') {
+    ctx.fillStyle = 'rgba(255,255,255,0.9)';
+    const rng = makeRng(Math.floor(time * 18) + 7);
+    for (let i = 0; i < 220; i++) {
+      ctx.beginPath();
+      ctx.arc(rng() * VIEW.width, rng() * VIEW.height, 1 + rng() * 2.2, 0, Math.PI * 2);
+      ctx.fill();
+    }
+    ctx.fillStyle = 'rgba(220,235,245,0.14)';
+    ctx.fillRect(0, 0, VIEW.width, VIEW.height);
+  } else if (weather === 'storm') {
+    ctx.strokeStyle = 'rgba(190,220,255,0.65)';
+    ctx.lineWidth = 1.5;
+    ctx.beginPath();
+    const rng = makeRng(Math.floor(time * 30) + 3);
+    for (let i = 0; i < 260; i++) {
+      const rx = rng() * VIEW.width;
+      const ry = rng() * VIEW.height;
+      ctx.moveTo(rx, ry);
+      ctx.lineTo(rx - 9, ry + 17);
+    }
+    ctx.stroke();
+    if (Math.sin(time * 0.7) > 0.985) {
+      ctx.fillStyle = 'rgba(240,248,255,0.35)';
+      ctx.fillRect(0, 0, VIEW.width, VIEW.height);
+    }
+    ctx.fillStyle = 'rgba(16,26,40,0.22)';
+    ctx.fillRect(0, 0, VIEW.width, VIEW.height);
+  } else if (weather === 'wind') {
+    ctx.strokeStyle = 'rgba(255,255,255,0.35)';
+    ctx.lineWidth = 1.6;
+    for (let i = 0; i < 14; i++) {
+      const wy = 130 + i * 38 + Math.sin(time * 2 + i) * 6;
+      const wx = ((time * 260 + i * 173) % (VIEW.width + 220)) - 110;
+      ctx.beginPath();
+      ctx.moveTo(wx, wy);
+      ctx.quadraticCurveTo(wx + 60, wy - 8, wx + 130, wy);
+      ctx.stroke();
+    }
+  } else if (weather === 'heat') {
+    const sun = ctx.createRadialGradient(1120, 30, 20, 1120, 30, 760);
+    sun.addColorStop(0, 'rgba(255,214,120,0.5)');
+    sun.addColorStop(1, 'rgba(255,214,120,0)');
+    ctx.fillStyle = sun;
+    ctx.fillRect(0, 0, VIEW.width, VIEW.height);
+    ctx.fillStyle = 'rgba(255,180,80,0.10)';
+    ctx.fillRect(0, 0, VIEW.width, VIEW.height);
   } else {
     const sun = ctx.createRadialGradient(1120, 40, 30, 1120, 40, 620);
     sun.addColorStop(0, 'rgba(255,250,205,0.30)');

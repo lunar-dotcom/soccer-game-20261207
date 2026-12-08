@@ -1,12 +1,14 @@
-// teams.js — formations, squad building and player identities.
-// Anchors are written for a team attacking +x with its own goal at -x;
-// the match mirrors them when a side attacks the other way.
+// teams.js — the eight formations, squad building from the 288-player
+// database, benches and kickoff spots. Anchors are written for a team
+// attacking +x with its own goal at -x; the match mirrors them when a side
+// attacks the other way.
 
-import { FIRST_NAMES, LAST_NAMES, clamp } from './config.js';
+import { TEAMS, clamp } from './config.js';
+import { clubRoster, pickStartingEleven, pickBench, pickFromRoster, pickBenchFromRoster } from './players.js';
 
 // Each line is [role, anchorX, anchorY, shirtNumber]. x is metres from the
 // centre spot toward the opponent's goal, y across the pitch.
-const FORMATIONS = {
+export const FORMATIONS = {
   '4-3-3': [
     ['GK', -50.5, 0, 1],
     ['DEF', -38, -17, 2], ['DEF', -41, -6, 4], ['DEF', -41, 6, 5], ['DEF', -38, 17, 3],
@@ -38,94 +40,134 @@ const FORMATIONS = {
     ['MID', -22, -11, 8], ['MID', -25, 0, 10], ['MID', -22, 11, 7],
     ['FWD', -5, -7, 9], ['FWD', -5, 7, 11],
   ],
+  '4-1-4-1': [
+    ['GK', -50.5, 0, 1],
+    ['DEF', -38, -17, 2], ['DEF', -41, -6, 4], ['DEF', -41, 6, 5], ['DEF', -38, 17, 3],
+    ['MID', -29, 0, 6],
+    ['MID', -16, -18, 11], ['MID', -18, -6, 8], ['MID', -18, 6, 10], ['MID', -16, 18, 7],
+    ['FWD', -3, 0, 9],
+  ],
+  '3-4-3': [
+    ['GK', -50.5, 0, 1],
+    ['DEF', -40, -11, 4], ['DEF', -42, 0, 5], ['DEF', -40, 11, 3],
+    ['MID', -21, -19, 11], ['MID', -25, -6, 8], ['MID', -25, 6, 6], ['MID', -21, 19, 7],
+    ['FWD', -6, -15, 11], ['FWD', -3, 0, 9], ['FWD', -6, 15, 7],
+  ],
+  '4-3-1-2': [
+    ['GK', -50.5, 0, 1],
+    ['DEF', -38, -17, 2], ['DEF', -41, -6, 4], ['DEF', -41, 6, 5], ['DEF', -38, 17, 3],
+    ['MID', -24, -11, 8], ['MID', -27, 0, 6], ['MID', -24, 11, 7],
+    ['MID', -12, 0, 10],
+    ['FWD', -5, -7, 9], ['FWD', -5, 7, 11],
+  ],
 };
-
-const SKIN_TONES = ['#f2c79b', '#e0a878', '#c68642', '#8d5524', '#6b3f22', '#f7d7b5'];
-const HAIR_COLOURS = ['#201612', '#3a2415', '#6b4423', '#a67c52', '#d9c08a', '#111111', '#7a2e1d'];
 
 export function formationAnchors(formation) {
   return FORMATIONS[formation] || FORMATIONS['4-4-2'];
 }
 
-function shuffledNames(rng, count, offset) {
-  const firsts = [...FIRST_NAMES];
-  const lasts = [...LAST_NAMES];
-  for (let i = firsts.length - 1; i > 0; i--) {
-    const j = Math.floor(rng() * (i + 1));
-    [firsts[i], firsts[j]] = [firsts[j], firsts[i]];
-  }
-  for (let i = lasts.length - 1; i > 0; i--) {
-    const j = Math.floor(rng() * (i + 1));
-    [lasts[i], lasts[j]] = [lasts[j], lasts[i]];
-  }
-  const names = [];
-  for (let i = 0; i < count; i++) {
-    names.push({
-      first: firsts[(i + offset) % firsts.length],
-      last: lasts[(i * 3 + offset) % lasts.length],
-    });
-  }
-  return names;
+export function formationRoleCounts(formation) {
+  const counts = { GK: 0, DEF: 0, MID: 0, FWD: 0 };
+  for (const [role] of formationAnchors(formation)) counts[role]++;
+  return counts;
 }
 
-// Build one side's eleven players with individual ratings derived from the
-// club ratings plus role flavour and a little seeded variety.
-export function buildSquad(teamDef, teamIndex, rng) {
-  const anchors = formationAnchors(teamDef.formation);
-  const names = shuffledNames(rng, anchors.length, teamIndex * 7 + teamDef.name.length);
-  return anchors.map(([role, homeX, homeY, number], slot) => {
-    const r = teamDef.ratings;
-    const jitter = () => Math.round((rng() - 0.5) * 8);
-    const roleBoost = {
-      GK: { pace: -18, shoot: -30, pass: -6, defend: 4 },
-      DEF: { pace: -4, shoot: -14, pass: -2, defend: 6 },
-      MID: { pace: 0, shoot: -4, pass: 5, defend: 0 },
-      FWD: { pace: 5, shoot: 7, pass: -2, defend: -12 },
-    }[role];
-    return {
-      id: teamIndex * 11 + slot,
-      team: teamIndex,
-      slot,
-      role,
-      number,
-      name: names[slot].last,
-      fullName: `${names[slot].first} ${names[slot].last}`,
-      homeX,
-      homeY,
-      x: homeX,
-      y: homeY,
-      vx: 0,
-      vy: 0,
-      dir: teamIndex === 0 ? 0 : Math.PI,
-      stamina: 1,
-      pace: clamp(r.pace + roleBoost.pace + jitter(), 45, 97),
-      shoot: clamp(r.shoot + roleBoost.shoot + jitter(), 40, 97),
-      pass: clamp(r.pass + roleBoost.pass + jitter(), 45, 97),
-      defend: clamp(r.defend + roleBoost.defend + jitter(), 40, 97),
-      keeper: clamp(r.keeper + jitter(), 50, 97),
-      skin: SKIN_TONES[Math.floor(rng() * SKIN_TONES.length)],
-      hair: HAIR_COLOURS[Math.floor(rng() * HAIR_COLOURS.length)],
-      height: 0.94 + rng() * 0.14,
-      runPhase: rng() * Math.PI * 2,
-      kickCooldown: 0,
-      tackleCooldown: 0,
-      lungeT: 0,
-      diveT: 0,
-      diveDir: 0,
-      celebrateT: 0,
-      yellowCards: 0,
-      sentOff: false,
-      goals: 0,
-      aiThinkT: rng() * 0.2,
-      aiTarget: null,
-      markTarget: null,
-    };
+// Turn one database player into a live match player at a formation anchor.
+// Match code reads the short attribute names (pace/shoot/pass/defend) plus
+// staminaAttr, the database stamina rating that governs the tank.
+export function toMatchPlayer(rosterPlayer, teamIndex, slot, anchor, rng) {
+  const [role, homeX, homeY] = anchor;
+  const a = rosterPlayer.attributes;
+  return {
+    id: teamIndex * 100 + slot,
+    rosterId: rosterPlayer.rosterId,
+    team: teamIndex,
+    slot,
+    role,
+    number: rosterPlayer.number,
+    name: rosterPlayer.name,
+    fullName: rosterPlayer.fullName,
+    age: rosterPlayer.age,
+    overall: rosterPlayer.overall,
+    homeX,
+    homeY,
+    x: homeX,
+    y: homeY,
+    vx: 0,
+    vy: 0,
+    dir: teamIndex === 0 ? 0 : Math.PI,
+    stamina: 1,
+    pace: a.pace,
+    shoot: a.shooting,
+    pass: a.passing,
+    defend: a.defense,
+    staminaAttr: a.stamina,
+    keeper: a.keeping,
+    skin: rosterPlayer.skin,
+    hair: rosterPlayer.hair,
+    height: rosterPlayer.height,
+    runPhase: rng ? rng() * Math.PI * 2 : slot * 1.37,
+    kickCooldown: 0,
+    tackleCooldown: 0,
+    lungeT: 0,
+    diveT: 0,
+    diveDir: 0,
+    celebrateT: 0,
+    yellowCards: 0,
+    sentOff: false,
+    injured: false,
+    goals: 0,
+    assists: 0,
+    rating: 6.5,
+    distanceCovered: 0,
+    aiThinkT: rng ? rng() * 0.2 : 0.1,
+    aiTarget: null,
+    markTarget: null,
+  };
+}
+
+// Build one side's eleven from its named roster: best available player per
+// role for the chosen formation, skipping injured/suspended rosterIds.
+export function buildSquad(teamDef, teamIndex, rng, options) {
+  const opts = options || {};
+  const formation = opts.formation || teamDef.formation;
+  const clubIndex = TEAMS.indexOf(teamDef);
+  const anchors = formationAnchors(formation);
+  const eleven = opts.roster
+    ? pickFromRoster(opts.roster, formationRoleCounts(formation), opts.unavailable)
+    : pickStartingEleven(clubIndex, formationRoleCounts(formation), opts.unavailable);
+  // pickStartingEleven returns GK, DEF, MID, FWD blocks; anchors are in the
+  // same order, so slot i of the eleven fills anchor i.
+  return anchors.map((anchor, slot) => toMatchPlayer(eleven[slot], teamIndex, slot, anchor, rng));
+}
+
+// The seven substitutes, as match-ready players waiting on the bench.
+export function buildBench(teamDef, teamIndex, startingPlayers, unavailable, roster) {
+  const clubIndex = TEAMS.indexOf(teamDef);
+  const startingIds = new Set(startingPlayers.map((p) => p.rosterId));
+  const bench = roster
+    ? pickBenchFromRoster(roster, startingIds, unavailable)
+    : pickBench(clubIndex, startingIds, unavailable);
+  return bench.map((rosterPlayer, i) => {
+    const anchor = [rosterPlayer.role, -48, -30 + i * 3];
+    const player = toMatchPlayer(rosterPlayer, teamIndex, 50 + i, anchor, null);
+    player.onBench = true;
+    player.x = teamIndex === 0 ? -56 : 56;
+    player.y = 30;
+    return player;
   });
 }
 
 export function teamOverall(teamDef) {
   const r = teamDef.ratings;
   return Math.round((r.pace + r.shoot + r.pass + r.defend + r.keeper) / 5);
+}
+
+// Average overall of a club's best eleven, for menus and simulation.
+export function squadOverall(teamIndex) {
+  const roster = clubRoster(teamIndex);
+  const best = [...roster].sort((a, b) => b.overall - a.overall).slice(0, 11);
+  return Math.round(best.reduce((sum, p) => sum + p.overall, 0) / best.length);
 }
 
 // Kickoff spots: everyone home, except the two forwards of the kicking side
@@ -142,5 +184,5 @@ export function kickoffSpot(player, kickingTeam, attackDir) {
   if (player.team !== kickingTeam && player.role === 'FWD') {
     x = 10.5 * dir; // wait outside the centre circle
   }
-  return { x, y };
+  return { x: clamp(x, -52, 52), y };
 }

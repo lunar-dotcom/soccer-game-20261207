@@ -11,7 +11,7 @@ let canvasEl = null;
 
 const GAME_KEYS = new Set([
   'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'Space', 'Tab',
-  'KeyW', 'KeyA', 'KeyS', 'KeyD', 'KeyJ', 'KeyK', 'KeyL', 'KeyQ', 'KeyP', 'KeyM', 'Enter', 'Escape',
+  'KeyW', 'KeyA', 'KeyS', 'KeyD', 'KeyJ', 'KeyK', 'KeyL', 'KeyQ', 'KeyP', 'KeyM', 'KeyU', 'KeyB', 'KeyT', 'Enter', 'Escape',
 ]);
 
 export function attachInput(canvas, onFirstGesture) {
@@ -104,4 +104,14 @@ export function aimPoint() {
 
 export function pointInRect(px, py, rect) {
   return px >= rect.x && px <= rect.x + rect.w && py >= rect.y && py <= rect.y + rect.h;
+}
+
+export function skillPressed() {
+  return pressed.has('KeyU');
+}
+export function subPressed() {
+  return pressed.has('KeyB');
+}
+export function tacticsPressed() {
+  return pressed.has('KeyT');
 }

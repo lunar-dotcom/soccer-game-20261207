@@ -1,32 +1,44 @@
-// main.js — boot, the frame loop, screen routing and button actions.
-// Verdant Cup Soccer: an original 11v11 arcade football game with friendly,
-// cup and league modes, played with keyboard and mouse, fully offline.
+// main.js — boot, the frame loop, screen routing and button actions for all
+// six modes: Friendly, Verdant Cup, League, Manager Career, Penalty
+// Shootout and Comeback Scenarios. Keyboard and mouse, fully offline.
 
-import { TEAMS, clamp } from './config.js';
+import { TEAMS, DIFFICULTIES, WEATHERS, MATCH_LENGTHS, clamp } from './config.js';
 import { attachInput, endInputFrame, pressed, mouse, pointInRect } from './input.js';
-import { ensureAudio, toggleMute, playUiClick, playUiMove } from './audio.js';
+import { ensureAudio, toggleMute, playUiClick, playGoalRoar, playSave, playWhistle } from './audio.js';
+import { rosterPlayerById, starPlayer } from './players.js';
+import { cycleTactic, tacticsForStyle, defaultTactics } from './tactics.js';
 import {
-  createGameState, startMatch, updateMatch, matchSummary, setupKickoff,
-  showBanner, say,
+  createCup, advanceCup, finishCupWithoutUser, cupUserTie, CUP_ROUND_NAMES,
+  createLeague, advanceLeague, leagueUserFixture,
+  SCENARIOS, scenarioSucceeded, createShootout, shootoutDecided, resolveShootoutKick,
+} from './modes.js';
+import {
+  createCareer, advanceCareerRound, careerUserFixture, unavailablePlayers,
+  buyPlayer, sellPlayer, saveCareer, loadCareer,
+} from './career.js';
+import {
+  createGameState, startMatch, updateMatch, matchSummary, showBanner,
+  makeSubstitution, cycleMentality, startGoalReplay, endGoalReplay,
 } from './match.js';
-import { anchorFor } from './ai.js';
-import { createCup, advanceCup, finishCupWithoutUser, cupUserTie, CUP_ROUND_NAMES, createLeague, advanceLeague, leagueUserFixture } from './modes.js';
 import { drawStadium, drawPlayersAndBall, drawConfetti, drawAtmosphere } from './render.js';
 import {
   drawMatchHud, drawButtons, drawTitleScreen, drawTeamSelect,
-  drawCupScreen, drawLeagueScreen, drawHelpScreen,
+  drawCupScreen, drawLeagueScreen, drawHelpScreen, drawCareerScreen,
+  drawTransfersScreen, drawSquadScreen, drawTacticsScreen,
+  drawScenariosScreen, drawShootoutScreen,
 } from './hud.js';
 
 const canvas = document.getElementById('pitch');
 const ctx = canvas.getContext('2d');
 const statusEl = document.getElementById('status');
 const G = createGameState();
+G.savedCareer = loadCareer();
 
 attachInput(canvas, () => ensureAudio());
 
 function startDemo() {
   const demo = startMatch(G, {
-    home: 0, away: 7, demo: true, mode: 'friendly',
+    home: 0, away: 11, demo: true, mode: 'friendly',
     weatherIndex: 1, seed: 20261207, contextLabel: 'Demo · AI v AI',
   });
   demo.halfElapsed = demo.halfSeconds * 0.35;
@@ -36,45 +48,97 @@ function startDemo() {
 }
 startDemo();
 
-function beginMatch(homeIndex, awayIndex, mode, contextLabel) {
-  const M = startMatch(G, { home: homeIndex, away: awayIndex, mode, contextLabel });
+function beginMatch(homeIndex, awayIndex, mode, contextLabel, extra) {
+  const M = startMatch(G, { home: homeIndex, away: awayIndex, mode, contextLabel, ...(extra || {}) });
   G.screen = 'match';
-  statusEl.textContent = `${TEAMS[homeIndex].name} versus ${TEAMS[awayIndex].name}. Kick off.`;
+  statusEl.textContent = `${TEAMS[homeIndex].name} versus ${TEAMS[awayIndex].name} at ${TEAMS[homeIndex].stadium}. Kick off.`;
   return M;
 }
 
 function userResultFor(M, tieHome, tieAway) {
   // The played match always has the user's club as team 0; map the score
-  // back onto the fixture's home/away order.
+  // back onto the fixture's home/away order, scorers included.
+  const scorers = M.scorers.map((s) => ({
+    teamIndex: s.team === 0 ? G.userTeamIndex : (tieHome === G.userTeamIndex ? tieAway : tieHome),
+    rosterId: s.rosterId, name: s.name, fullName: s.fullName, minute: s.minute,
+  }));
   if (tieHome === G.userTeamIndex) {
-    return { home: tieHome, away: tieAway, homeGoals: M.score[0], awayGoals: M.score[1], pens: null };
+    return { home: tieHome, away: tieAway, homeGoals: M.score[0], awayGoals: M.score[1], pens: null, scorers };
   }
-  return { home: tieHome, away: tieAway, homeGoals: M.score[1], awayGoals: M.score[0], pens: null };
+  return { home: tieHome, away: tieAway, homeGoals: M.score[1], awayGoals: M.score[0], pens: null, scorers };
+}
+
+function careerRosterPlayers() {
+  // Career squad as database players (signed players keep their attributes).
+  return G.career.squad.map((state) => {
+    const base = rosterPlayerById(state.rosterId);
+    return base ? { ...base, number: state.number } : null;
+  }).filter(Boolean);
 }
 
 function handleAction(action) {
   playUiClick();
   if (action.startsWith('pickTeam:')) {
     G.userTeamIndex = Number(action.split(':')[1]);
+    G.tactics = defaultTactics(TEAMS[G.userTeamIndex].formation);
     if (G.opponentIndex === G.userTeamIndex) {
       G.opponentIndex = (G.userTeamIndex + 1) % TEAMS.length;
     }
+    return;
+  }
+  if (action.startsWith('buyPlayer:')) {
+    const result = buyPlayer(G.career, Number(action.split(':')[1]), G.rng);
+    G.message = result.reason;
+    saveCareer(G.career);
+    return;
+  }
+  if (action.startsWith('sellPlayer:')) {
+    const result = sellPlayer(G.career, Number(action.split(':')[1]));
+    G.message = result.reason;
+    saveCareer(G.career);
+    return;
+  }
+  if (action.startsWith('cycleTactic:')) {
+    const dial = action.split(':')[1];
+    const tactics = G.mode === 'career' && G.career ? G.career.tactics : G.tactics;
+    cycleTactic(tactics, dial, 1);
+    if (G.career) saveCareer(G.career);
+    return;
+  }
+  if (action.startsWith('playScenario:')) {
+    startScenario(SCENARIOS[Number(action.split(':')[1])]);
+    return;
+  }
+  if (action.startsWith('shootoutDive:')) {
+    resolveOpponentKick(Number(action.split(':')[1]));
     return;
   }
   switch (action) {
     case 'menuFriendly': G.mode = 'friendly'; G.screen = 'teams'; break;
     case 'menuCup': G.mode = 'cup'; G.screen = 'teams'; break;
     case 'menuLeague': G.mode = 'league'; G.screen = 'teams'; break;
+    case 'menuCareer': G.mode = 'career'; G.screen = 'teams'; break;
+    case 'menuShootout': G.mode = 'shootout'; G.screen = 'teams'; break;
+    case 'menuScenarios': G.mode = 'scenarios'; G.screen = 'scenarios'; break;
     case 'menuHelp': G.screen = 'help'; break;
-    case 'mainMenu': G.screen = 'menu'; if (!G.demo) startDemo(); break;
-    case 'cycleDifficulty': G.difficultyIndex = (G.difficultyIndex + 1) % 3; break;
-    case 'cycleWeather': G.weatherIndex = (G.weatherIndex + 1) % 4; break;
-    case 'cycleLength': G.lengthIndex = (G.lengthIndex + 1) % 3; break;
+    case 'mainMenu': G.screen = 'menu'; G.message = ''; if (!G.demo) startDemo(); break;
+    case 'cycleDifficulty': G.difficultyIndex = (G.difficultyIndex + 1) % DIFFICULTIES.length; break;
+    case 'cycleWeather': G.weatherIndex = (G.weatherIndex + 1) % WEATHERS.length; break;
+    case 'cycleLength': G.lengthIndex = (G.lengthIndex + 1) % MATCH_LENGTHS.length; break;
     case 'cycleOpponent':
       do { G.opponentIndex = (G.opponentIndex + 1) % TEAMS.length; } while (G.opponentIndex === G.userTeamIndex);
       break;
+    case 'openTactics': G.tacticsReturn = G.screen; G.screen = 'tactics'; break;
+    case 'backFromTactics': G.screen = G.tacticsReturn || 'menu'; break;
+    case 'resetTactics': {
+      const fresh = tacticsForStyle(TEAMS[G.userTeamIndex].style, TEAMS[G.userTeamIndex].formation);
+      if (G.mode === 'career' && G.career) G.career.tactics = fresh;
+      else G.tactics = fresh;
+      break;
+    }
     case 'startFriendly':
-      beginMatch(G.userTeamIndex, G.opponentIndex, 'friendly', 'Friendly · Verdant Bowl');
+      beginMatch(G.userTeamIndex, G.opponentIndex, 'friendly',
+        `Friendly · ${TEAMS[G.userTeamIndex].stadium}`);
       break;
     case 'startCup':
       G.cup = createCup(G.userTeamIndex, G.rng);
@@ -84,11 +148,34 @@ function handleAction(action) {
       G.league = createLeague(G.userTeamIndex, G.rng);
       G.screen = 'league';
       break;
+    case 'startCareer':
+      G.career = createCareer(G.userTeamIndex, G.rng);
+      G.tactics = G.career.tactics;
+      saveCareer(G.career);
+      G.screen = 'career';
+      break;
+    case 'continueCareer':
+      if (G.savedCareer) {
+        G.career = G.savedCareer;
+        G.userTeamIndex = G.career.userTeamIndex;
+        G.tactics = G.career.tactics;
+        G.screen = 'career';
+      }
+      break;
+    case 'backToCareer': G.screen = 'career'; G.message = ''; break;
+    case 'openTransfers': G.screen = 'transfers'; G.message = ''; break;
+    case 'openSquad': G.screen = 'squad'; break;
+    case 'startShootout':
+      G.shootout = createShootout(G.userTeamIndex, G.opponentIndex);
+      G.screen = 'shootout';
+      break;
+    case 'shootoutStrike': resolveUserKick(); break;
     case 'playCupTie': {
       const tie = cupUserTie(G.cup);
       if (!tie) break;
       const opponent = tie.home === G.userTeamIndex ? tie.away : tie.home;
-      const M = beginMatch(G.userTeamIndex, opponent, 'cup', `Verdant Cup · ${CUP_ROUND_NAMES[G.cup.round]}`);
+      const M = beginMatch(G.userTeamIndex, opponent, 'cup',
+        `Verdant Cup · ${CUP_ROUND_NAMES[G.cup.round]}`);
       M.tieHome = tie.home;
       M.tieAway = tie.away;
       break;
@@ -97,7 +184,22 @@ function handleAction(action) {
       const fixture = leagueUserFixture(G.league);
       if (!fixture) break;
       const opponent = fixture.home === G.userTeamIndex ? fixture.away : fixture.home;
-      const M = beginMatch(G.userTeamIndex, opponent, 'league', `Verdant League · Round ${G.league.round + 1}`);
+      const M = beginMatch(G.userTeamIndex, opponent, 'league',
+        `Verdant League · Round ${G.league.round + 1}`);
+      M.tieHome = fixture.home;
+      M.tieAway = fixture.away;
+      break;
+    }
+    case 'playCareerMatch': {
+      const fixture = careerUserFixture(G.career);
+      if (!fixture) break;
+      const opponent = fixture.home === G.userTeamIndex ? fixture.away : fixture.home;
+      const M = beginMatch(G.userTeamIndex, opponent, 'career',
+        `Career · Round ${G.career.round + 1} · ${TEAMS[fixture.home].stadium}`, {
+          tactics: G.career.tactics,
+          unavailable: unavailablePlayers(G.career),
+          roster: careerRosterPlayers(),
+        });
       M.tieHome = fixture.home;
       M.tieAway = fixture.away;
       break;
@@ -105,13 +207,22 @@ function handleAction(action) {
     case 'finishCup':
       finishCupWithoutUser(G.cup, G.rng);
       break;
+    case 'makeSub':
+      if (G.match) { makeSubstitution(G.match, 0); G.match.paused = false; }
+      break;
+    case 'cycleMentality':
+      if (G.match) cycleMentality(G.match);
+      break;
+    case 'watchReplay':
+      if (G.match) startGoalReplay(G.match);
+      break;
     case 'matchContinue': {
       const M = G.match;
       if (!M) { G.screen = 'menu'; break; }
+      if (M.replay) endGoalReplay(M);
       if (M.mode === 'cup' && G.cup) {
-        let result = userResultFor(M, M.tieHome, M.tieAway);
+        const result = userResultFor(M, M.tieHome, M.tieAway);
         if (result.homeGoals === result.awayGoals) {
-          // Level knockout tie: a shootout, decided on the spot.
           let userPens = 0;
           let oppPens = 0;
           for (let i = 0; i < 5; i++) {
@@ -129,8 +240,26 @@ function handleAction(action) {
       } else if (M.mode === 'league' && G.league) {
         advanceLeague(G.league, userResultFor(M, M.tieHome, M.tieAway), G.rng);
         G.screen = 'league';
+      } else if (M.mode === 'career' && G.career) {
+        const ratings = {};
+        for (const player of M.players) {
+          if (player.team === 0) ratings[player.rosterId] = player.rating;
+        }
+        advanceCareerRound(G.career, userResultFor(M, M.tieHome, M.tieAway), G.rng, {
+          scorers: M.scorers.filter((s) => s.team === 0),
+          yellowCards: M.cards.yellow,
+          redCards: M.cards.red,
+          injured: M.injuredList,
+          ratings,
+        });
+        saveCareer(G.career);
+        G.savedCareer = G.career;
+        G.screen = 'career';
+      } else if (M.mode === 'scenarios') {
+        G.screen = 'scenarios';
       } else {
-        beginMatch(G.userTeamIndex, G.opponentIndex, 'friendly', 'Friendly · Verdant Bowl');
+        beginMatch(G.userTeamIndex, G.opponentIndex, 'friendly',
+          `Friendly · ${TEAMS[G.userTeamIndex].stadium}`);
       }
       break;
     }
@@ -156,10 +285,101 @@ function handleAction(action) {
   }
 }
 
+function startScenario(scenario) {
+  G.scenario = scenario;
+  G.mode = 'scenarios';
+  const userIndex = scenario.userIsAway ? scenario.away : scenario.home;
+  const oppIndex = scenario.userIsAway ? scenario.home : scenario.away;
+  G.userTeamIndex = userIndex;
+  G.opponentIndex = oppIndex;
+  const presetScore = scenario.userIsAway
+    ? [scenario.score[1], scenario.score[0]]
+    : [...scenario.score];
+  const M = beginMatch(userIndex, oppIndex, 'scenarios',
+    `Scenario · ${scenario.title}`, {
+      weatherIndex: scenario.weatherIndex,
+      preset: {
+        score: presetScore, half: scenario.half, minute: scenario.minute,
+        userSentOff: scenario.userSentOff || 0, story: scenario.story,
+      },
+    });
+  M.scenario = scenario;
+  showBanner(M, scenario.title.toUpperCase(), `Objective: ${scenario.objective}`, 3);
+  return M;
+}
+
+// ---- Penalty shootout resolution -------------------------------------------
+
+function shootoutAimFromMouse() {
+  // Goal drawn at x 310..970, y 210..460 on the shootout screen.
+  const aimX = clamp(((mouse.x - 640) / 330), -1.25, 1.25);
+  const height = clamp((460 - mouse.y) / 250, -0.1, 1.2);
+  return { aimX, height };
+}
+
+function resolveUserKick() {
+  const shootout = G.shootout;
+  if (!shootout || shootout.turn !== 'user-kick') return;
+  const { aimX, height } = shootoutAimFromMouse();
+  const keeperGuess = [-1, 0, 1][Math.floor(G.rng() * 3)];
+  const taker = starPlayer(shootout.userTeamIndex);
+  const result = resolveShootoutKick(G.rng, aimX, height, keeperGuess,
+    0.55 + TEAMS[shootout.opponentIndex].ratings.keeper / 130,
+    taker.attributes.shooting / 110);
+  shootout.keeperDive = keeperGuess;
+  const scored = result.outcome === 'goal';
+  shootout.userKicks.push(scored);
+  if (scored) { shootout.userScore++; playGoalRoar(); } else playSave();
+  shootout.ballFlight = {
+    x: 640 + clamp(aimX, -1.1, 1.1) * 330,
+    y: 460 - clamp(height, 0, 1.05) * 250,
+  };
+  shootout.lastEvent = `${taker.name} steps up… ${result.text}`;
+  advanceShootoutTurn();
+}
+
+function resolveOpponentKick(userDive) {
+  const shootout = G.shootout;
+  if (!shootout || shootout.turn !== 'opp-kick') return;
+  const taker = starPlayer(shootout.opponentIndex);
+  const aimX = (G.rng() * 2 - 1) * (0.45 + G.rng() * 0.55);
+  const height = G.rng() * 0.9;
+  const result = resolveShootoutKick(G.rng, aimX, height, userDive,
+    0.55 + TEAMS[shootout.userTeamIndex].ratings.keeper / 130,
+    taker.attributes.shooting / 110);
+  shootout.keeperDive = userDive;
+  const scored = result.outcome === 'goal';
+  shootout.oppKicks.push(scored);
+  if (scored) { shootout.oppScore++; playGoalRoar(); } else playSave();
+  shootout.ballFlight = { x: 640 + aimX * 330, y: 460 - height * 250 };
+  shootout.lastEvent = `${taker.name} for ${TEAMS[shootout.opponentIndex].name}… ${result.text}`;
+  advanceShootoutTurn();
+}
+
+function advanceShootoutTurn() {
+  const shootout = G.shootout;
+  const decided = shootoutDecided(shootout);
+  if (decided) {
+    shootout.turn = 'done';
+    shootout.winner = decided;
+    shootout.lastEvent = decided === 'user'
+      ? `🏆 ${TEAMS[shootout.userTeamIndex].name} win the shootout ${shootout.userScore}–${shootout.oppScore}!`
+      : `${TEAMS[shootout.opponentIndex].name} take the shootout ${shootout.oppScore}–${shootout.userScore}.`;
+    playWhistle(3);
+    return;
+  }
+  shootout.turn = shootout.turn === 'user-kick' ? 'opp-kick' : 'user-kick';
+  if (shootout.turn === 'user-kick') {
+    shootout.keeperDive = 0;
+    shootout.ballFlight = null;
+    shootout.lastEvent += ' Your kick: aim with the mouse, strike with K.';
+  } else {
+    shootout.lastEvent += ' Now defend: pick a dive with A, S or D.';
+  }
+}
+
 function processClicks() {
   if (!mouse.clicked) return;
-  // Topmost button wins: later registrations draw above earlier ones,
-  // except invisible team cards which sit under the action buttons.
   const ordered = [...G.buttons].sort((a, b) => Number(a.invisible) - Number(b.invisible));
   for (let i = ordered.length - 1; i >= 0; i--) {
     const button = ordered[i];
@@ -172,9 +392,18 @@ function processClicks() {
 
 function processKeys() {
   if (pressed.has('KeyM')) toggleMute();
+  if (G.screen === 'shootout' && G.shootout) {
+    if (pressed.has('KeyK')) resolveUserKick();
+    if (pressed.has('KeyA')) resolveOpponentKick(-1);
+    if (pressed.has('KeyS')) resolveOpponentKick(0);
+    if (pressed.has('KeyD')) resolveOpponentKick(1);
+    if (pressed.has('Escape')) G.screen = 'menu';
+    return;
+  }
   if (G.screen === 'match' && G.match) {
     if (pressed.has('KeyP') || pressed.has('Escape')) {
-      if (G.match.phase !== 'fulltime') G.match.paused = !G.match.paused;
+      if (G.match.replay) endGoalReplay(G.match);
+      else if (G.match.phase !== 'fulltime') G.match.paused = !G.match.paused;
     }
     if (pressed.has('Enter') && G.match.phase === 'fulltime') handleAction('matchContinue');
   } else if (pressed.has('Escape')) {
@@ -244,144 +473,31 @@ function render() {
     drawCupScreen(ctx, G);
   } else if (G.screen === 'league' && G.league) {
     drawLeagueScreen(ctx, G);
+  } else if (G.screen === 'career' && G.career) {
+    drawCareerScreen(ctx, G);
+  } else if (G.screen === 'transfers' && G.career) {
+    drawTransfersScreen(ctx, G);
+  } else if (G.screen === 'squad' && G.career) {
+    drawSquadScreen(ctx, G);
+  } else if (G.screen === 'tactics') {
+    drawTacticsScreen(ctx, G);
+  } else if (G.screen === 'scenarios') {
+    drawScenariosScreen(ctx, G);
+  } else if (G.screen === 'shootout' && G.shootout) {
+    drawShootoutScreen(ctx, G);
   } else if (G.screen === 'help') {
     drawHelpScreen(ctx, G);
   }
   drawButtons(ctx, G);
 }
 
-// ---- Deterministic screenshot scenes (?shot=cover|goal|teams|fulltime) ----
-// Real renders of the game's own code, staged at a chosen match moment.
-
-function stagePlayersAtAnchors(M) {
-  for (const player of M.players) {
-    if (player.sentOff) continue;
-    const anchor = anchorFor(player, M);
-    player.x = anchor.x;
-    player.y = anchor.y;
-    player.vx = 0;
-    player.vy = 0;
-    player.dir = player.team === 0 ? 0.15 : Math.PI - 0.15;
-    player.runPhase = player.id * 1.37;
-  }
-}
-
-function stageShotScene(name) {
-  if (name === 'teams') {
-    G.mode = 'friendly';
-    G.userTeamIndex = 0;
-    G.opponentIndex = 1;
-    G.screen = 'teams';
-    return;
-  }
-  const M = startMatch(G, {
-    home: 0, away: 1, mode: 'cup', seed: 777,
-    weatherIndex: 1, contextLabel: 'Verdant Cup · Semi-final',
-  });
-  G.screen = 'match';
-  M.phase = 'play';
-  M.banner = null;
-  M.half = 2;
-  M.attackDir = [-1, 1]; // second half: Verdant attack the left goal
-  if (name === 'cover') {
-    M.score = [2, 1];
-    M.halfElapsed = M.halfSeconds * 0.49; // 67th minute
-    M.ball.x = -24;
-    M.ball.y = 9;
-    stagePlayersAtAnchors(M);
-    const winger = M.players.find((p) => p.team === 0 && p.role === 'FWD' && p.homeY > 10);
-    const striker = M.players.find((p) => p.team === 0 && p.role === 'FWD' && Math.abs(p.homeY) < 4);
-    const marker = M.players.find((p) => p.team === 1 && p.role === 'DEF' && p.homeY > 10);
-    if (winger) { winger.x = -24.8; winger.y = 9.4; winger.dir = Math.PI + 0.35; M.ball.owner = winger; M.activeId = winger.id; }
-    if (striker) { striker.x = -34; striker.y = -2; striker.dir = Math.PI; }
-    if (marker) { marker.x = -27.5; marker.y = 12.5; marker.dir = Math.PI - 0.4; }
-    M.ball.x = -25.6;
-    M.ball.y = 9.1;
-    M.ball.lastTouchTeam = 0;
-    M.stats.possession = [310, 240];
-    M.stats.shots = [9, 6];
-    M.stats.onTarget = [5, 3];
-    M.commentary = [
-      { minute: 67, text: 'Verdant break down the right — the crowd rises as the cross is shaped!' },
-      { minute: 64, text: 'Ember City pressing in pairs, but the pass beats the trap.' },
-    ];
-    M.crowdExcite = 0.72;
-  } else if (name === 'goal') {
-    M.score = [3, 1];
-    M.halfElapsed = M.halfSeconds * 0.73; // 78th minute
-    M.ball.x = -53.6;
-    M.ball.y = 1.8;
-    M.ball.z = 0.7;
-    stagePlayersAtAnchors(M);
-    const scorer = M.players.find((p) => p.team === 0 && p.role === 'FWD' && Math.abs(p.homeY) < 4);
-    if (scorer) {
-      scorer.x = -40;
-      scorer.y = 3;
-      scorer.celebrateT = 3;
-      scorer.goals = 2;
-      M.ball.lastKicker = scorer;
-      M.scorers = [
-        { team: 0, name: scorer.name, minute: 23 },
-        { team: 1, name: M.players.find((p) => p.team === 1 && p.role === 'FWD').name, minute: 51 },
-        { team: 0, name: M.players.find((p) => p.team === 0 && p.role === 'MID').name, minute: 63 },
-        { team: 0, name: scorer.name, minute: 78 },
-      ];
-    }
-    for (const p of M.players) if (p.team === 0) p.celebrateT = 2.4;
-    M.phase = 'goal';
-    M.phaseT = 3.2;
-    showBanner(M, 'GOAL!', `VER 3 — 1 EMB · ${scorer ? scorer.name : ''} 78'`, 3.1);
-    M.commentary = [
-      { minute: 78, text: 'GOAL! Curled beyond the keeper — the Verdant end erupts!' },
-      { minute: 76, text: 'The through ball splits the centre-backs wide open.' },
-    ];
-    M.crowdExcite = 1;
-    // Confetti over the goalmouth.
-    for (let i = 0; i < 150; i++) {
-      M.confetti.push({
-        x: -46 + (M.rng() - 0.5) * 30,
-        y: (M.rng() - 0.5) * 34,
-        z: 2 + M.rng() * 8,
-        vx: 0, vy: 0, vz: -0.8,
-        rot: M.rng() * Math.PI * 2,
-        colour: ['#ffd166', '#06d6a0', '#4cc9f0', '#ef476f', '#ffffff'][i % 5],
-        life: 3.4,
-      });
-    }
-  } else if (name === 'fulltime') {
-    M.score = [3, 2];
-    M.halfElapsed = M.halfSeconds;
-    M.phase = 'fulltime';
-    M.finished = true;
-    stagePlayersAtAnchors(M);
-    M.ball.x = 4;
-    M.ball.y = -6;
-    const homeScorer = M.players.find((p) => p.team === 0 && p.role === 'FWD' && Math.abs(p.homeY) < 4);
-    const homeMid = M.players.find((p) => p.team === 0 && p.role === 'MID');
-    const awayScorer = M.players.find((p) => p.team === 1 && p.role === 'FWD');
-    M.scorers = [
-      { team: 0, name: homeScorer.name, minute: 18 },
-      { team: 1, name: awayScorer.name, minute: 37 },
-      { team: 0, name: homeMid.name, minute: 55 },
-      { team: 1, name: awayScorer.name, minute: 71 },
-      { team: 0, name: homeScorer.name, minute: 86 },
-    ];
-    M.stats = {
-      possession: [392, 328], shots: [14, 11], onTarget: [8, 6],
-      passes: [342, 298], passesDone: [291, 238], tackles: [17, 15],
-      fouls: [9, 12], corners: [6, 4], saves: [4, 5], offsides: [2, 3],
-    };
-    M.commentary = [
-      { minute: 90, text: 'Full time — Verdant Rovers win a five-goal thriller!' },
-      { minute: 86, text: 'The winner, curled in off the far post!' },
-    ];
-    M.crowdExcite = 0.85;
-  }
-  G.shotFreeze = true;
-}
-
 const shotParam = new URLSearchParams(window.location.search).get('shot');
-if (shotParam) stageShotScene(shotParam);
+if (shotParam) {
+  import('./shots.js').then((shots) => {
+    shots.stageShotScene(G, shotParam);
+    render();
+  });
+}
 
 // Hooks for headless play-tests: drive the simulation faster than real time
 // and read a compact summary. Harmless in normal play.

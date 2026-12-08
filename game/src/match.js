@@ -1,12 +1,18 @@
 // match.js — the match state machine: kickoff, open play, goals, set pieces,
-// halves, full time, stats, commentary and the player's own controls.
-// AI decisions live in ai.js, the laws in rules.js, motion in physics.js.
+// halves, full time, live stats (possession, xG, momentum), player ratings,
+// substitutions, injuries, skill moves, highlight recording and goal
+// replays. AI decisions live in ai.js, the laws in rules.js, motion in
+// physics.js, tactics in tactics.js, commentary in commentary.js.
 
 import {
-  PITCH, TEAMS, DIFFICULTIES, WEATHERS, MATCH_LENGTHS, COMMENTARY,
+  PITCH, TEAMS, DIFFICULTIES, WEATHERS, MATCH_LENGTHS,
   clamp, makeRng,
 } from './config.js';
-import { buildSquad, kickoffSpot } from './teams.js';
+import { buildSquad, buildBench, kickoffSpot } from './teams.js';
+import { defaultTactics, tacticsForStyle, tacticModifiers, cycleTactic, tacticLabel } from './tactics.js';
+import {
+  pickCommentary, goalCommentary, kickoffCommentary, fullTimeCommentary,
+} from './commentary.js';
 import {
   makeBall, strikeBall, stepBall, collideWithGoalFrame, goalCrossedSide,
   ballOutOfPlay, ballSpeed, movePlayerToward, separatePlayers, trapQuality,
@@ -19,17 +25,22 @@ import * as input from './input.js';
 
 export function createGameState() {
   return {
-    screen: 'menu', // menu | teams | match | cup | league | help
+    screen: 'menu', // menu | teams | match | cup | league | career | transfers | squad | tactics | shootout | scenarios | help
     menuIndex: 0,
-    mode: 'friendly', // friendly | cup | league
+    mode: 'friendly', // friendly | cup | league | career | shootout | scenarios
     userTeamIndex: 0,
     opponentIndex: 1,
-    difficultyIndex: 1,
+    difficultyIndex: 2,
     weatherIndex: 1, // floodlit night by default: it looks the part
     lengthIndex: 1,
+    tactics: defaultTactics(TEAMS[0].formation),
     rng: makeRng((Date.now() % 2147483647) || 7),
     cup: null,
     league: null,
+    career: null,
+    careerTab: 'hub',
+    shootout: null,
+    scenario: null,
     match: null,
     demo: null,
     time: 0,
@@ -50,6 +61,10 @@ function freshStats() {
     corners: [0, 0],
     saves: [0, 0],
     offsides: [0, 0],
+    xg: [0, 0],
+    bigChances: [0, 0],
+    woodwork: [0, 0],
+    distanceKm: [0, 0],
   };
 }
 
@@ -58,13 +73,29 @@ export function startMatch(G, options) {
   const homeDef = TEAMS[opts.home ?? G.userTeamIndex];
   const awayDef = TEAMS[opts.away ?? G.opponentIndex];
   const rng = opts.seed ? makeRng(opts.seed) : G.rng;
+  const userTactics = opts.tactics || (opts.demo ? tacticsForStyle(homeDef.style, homeDef.formation) : G.tactics);
+  const oppTactics = opts.opponentTactics || tacticsForStyle(awayDef.style, awayDef.formation);
+  const homeSquad = buildSquad(homeDef, 0, rng, {
+    formation: userTactics.formation, unavailable: opts.unavailable, roster: opts.roster,
+  });
+  const awaySquad = buildSquad(awayDef, 1, rng, { formation: oppTactics.formation });
   const M = {
     rng,
     mode: opts.mode || G.mode,
     demoMode: Boolean(opts.demo),
     userTeam: opts.demo ? -1 : 0,
     teamDefs: [homeDef, awayDef],
-    players: [...buildSquad(homeDef, 0, rng), ...buildSquad(awayDef, 1, rng)],
+    stadium: homeDef.stadium,
+    capacity: homeDef.capacity,
+    tactics: [userTactics, oppTactics],
+    tacticMods: [tacticModifiers(userTactics), tacticModifiers(oppTactics)],
+    players: [...homeSquad, ...awaySquad],
+    benches: [
+      buildBench(homeDef, 0, homeSquad, opts.unavailable, opts.roster),
+      buildBench(awayDef, 1, awaySquad, null),
+    ],
+    subsUsed: [0, 0],
+    maxSubs: 5,
     ball: makeBall(),
     attackDir: [1, -1],
     score: [0, 0],
@@ -78,6 +109,14 @@ export function startMatch(G, options) {
     weather: WEATHERS[opts.weatherIndex ?? G.weatherIndex],
     stats: freshStats(),
     scorers: [],
+    highlights: [], // { minute, kind, team, text }
+    replayFrames: [], // rolling positions for goal replays
+    goalClips: [], // { scorer, minute, frames }
+    replay: null, // { clip, t, returnPhase }
+    momentum: 0, // -1 away on top .. 1 user on top
+    cards: { yellow: [], red: [] }, // rosterIds, for career bans
+    injuredList: [], // rosterIds carried off, for career
+    skillCooldown: 0,
     commentary: [],
     banner: null,
     activeId: null,
@@ -102,8 +141,20 @@ export function startMatch(G, options) {
     switchCooldown: 0,
   };
   G.match = M;
-  setupKickoff(M, 0, true);
-  say(M, pick(M, COMMENTARY.kickoff));
+  if (opts.preset) applyScenarioPreset(M, opts.preset);
+  setupKickoff(M, opts.preset && opts.preset.half === 2 ? 1 : 0, true);
+  if (opts.preset) {
+    // A scenario drops you mid-match: keep the preset score and clock.
+    M.score = [...opts.preset.score];
+    M.half = opts.preset.half;
+    M.halfElapsed = ((opts.preset.minute - (M.half === 2 ? 45 : 0)) / 45) * M.halfSeconds;
+    if (M.half === 2) M.attackDir = [-1, 1];
+    setupKickoff(M, 0, true);
+    M.phase = 'play';
+    say(M, opts.preset.story || 'The scenario is set. Make it count.');
+  } else {
+    say(M, kickoffCommentary(rng, homeDef.name, awayDef.name, M.stadium, M.weather.label));
+  }
   showBanner(M, `${homeDef.short} v ${awayDef.short}`, M.contextLabel, 2.2);
   return M;
 }
@@ -120,8 +171,26 @@ export function clockText(M) {
   return `${String(mm).padStart(2, '0')}:${String(ss).padStart(2, '0')}`;
 }
 
-function pick(M, lines) {
-  return lines[Math.floor(M.rng() * lines.length)];
+function pick(M, kind) {
+  return pickCommentary(M.rng, kind);
+}
+
+// Scenario preset: a player already sent off, scorers already on the sheet.
+function applyScenarioPreset(M, preset) {
+  if (preset.userSentOff) {
+    const victim = M.players.find((p) => p.team === 0 && p.role === 'MID');
+    if (victim) {
+      victim.sentOff = true;
+      victim.yellowCards = 2;
+      victim.x = 0;
+      victim.y = PITCH.halfWidth + 6;
+    }
+  }
+}
+
+export function recordHighlight(M, kind, team, text) {
+  M.highlights.push({ minute: matchMinute(M) + 1, kind, team, text });
+  if (M.highlights.length > 24) M.highlights.shift();
 }
 export function say(M, text) {
   M.commentary.unshift({ text, minute: matchMinute(M) + 1 });
@@ -182,8 +251,9 @@ export function setupKickoff(M, kickingTeam, instant) {
 
 function recordPass(M, player, kind) {
   M.stats.passes[player.team]++;
-  if (kind === 'through') say(M, pick(M, COMMENTARY.through));
-  else if (M.rng() < 0.14) say(M, pick(M, COMMENTARY.pass));
+  if (kind === 'through') say(M, pick(M, 'through'));
+  else if (kind === 'cross') say(M, pick(M, 'cross'));
+  else if (M.rng() < 0.12) say(M, pick(M, 'pass'));
 }
 
 export function passTo(M, player, receiver, kind, exemptOffside) {
@@ -253,7 +323,19 @@ export function shootAt(M, player, aimY, power) {
   const onTarget = Math.abs(targetY) < PITCH.goalHalfWidth && power < 0.98;
   if (onTarget) M.stats.onTarget[player.team]++;
   ball.shotOnTarget = onTarget;
-  say(M, `${player.name} shoots! ${pick(M, COMMENTARY.shot)}`);
+  // Expected goals: distance and angle to goal, pressure on the shooter.
+  const angle = Math.atan2(PITCH.goalHalfWidth * 2, Math.max(4, dist));
+  const xg = clamp(1.15 * angle * Math.exp(-dist / 26) * (pressure < 3 ? 0.62 : 1), 0.01, 0.92);
+  M.stats.xg[player.team] = Math.round((M.stats.xg[player.team] + xg) * 100) / 100;
+  ball.shotXg = xg;
+  ball.shotBy = player;
+  if (xg >= 0.32) {
+    M.stats.bigChances[player.team]++;
+    recordHighlight(M, 'chance', player.team, `${player.name} with a big chance (${xg.toFixed(2)} xG)`);
+  }
+  player.rating = clamp(player.rating + xg * 0.25, 4.5, 10);
+  M.momentum = clamp(M.momentum + (player.team === 0 ? 0.16 : -0.16), -1, 1);
+  say(M, `${player.name} shoots! ${pick(M, 'shot')}`);
   playKick(0.55 + power * 0.45);
   setCrowdExcitement(0.75);
   M.crowdExcite = Math.max(M.crowdExcite, 0.75);
@@ -288,7 +370,8 @@ export function attemptTackle(M, tackler) {
     ball.lastTouchTeam = tackler.team;
     ball.passInfo = null;
     carrier.kickCooldown = 0.5;
-    say(M, `${tackler.name} wins it back. ${pick(M, COMMENTARY.tackle)}`);
+    tackler.rating = clamp(tackler.rating + 0.12, 4.5, 10);
+    say(M, `${tackler.name} wins it back. ${pick(M, 'tackle')}`);
     playTackle();
     if (tackler.team === M.userTeam) M.activeId = tackler.id;
   } else if (outcome === 'poke') {
@@ -317,13 +400,24 @@ function commitFoul(M, tackler, victim) {
   if (card === 'yellow') {
     tackler.yellowCards++;
     playCard();
-    cardText = tackler.yellowCards >= 2 ? ` Second yellow — ${tackler.name} is sent off!` : ` Yellow card for ${tackler.name}.`;
+    if (tackler.team === 0) M.cards.yellow.push(tackler.rosterId);
+    cardText = tackler.yellowCards >= 2
+      ? ` Second yellow — ${tackler.name} is sent off! ${pick(M, 'red')}`
+      : ` Yellow card for ${tackler.name}. ${pick(M, 'yellow')}`;
+    recordHighlight(M, tackler.yellowCards >= 2 ? 'red' : 'yellow', tackler.team,
+      `${tackler.name} ${tackler.yellowCards >= 2 ? 'sent off' : 'booked'}`);
+    tackler.rating = clamp(tackler.rating - (tackler.yellowCards >= 2 ? 1.2 : 0.45), 4.5, 10);
     if (tackler.yellowCards >= 2) {
       tackler.sentOff = true;
       tackler.x = 0;
       tackler.y = PITCH.halfWidth + 6;
+      if (tackler.team === 0) M.cards.red.push(tackler.rosterId);
       if (M.activeId === tackler.id) M.activeId = null;
     }
+  }
+  // A heavy foul can end the victim's afternoon: injury, substitution needed.
+  if (M.rng() < 0.07 && !victim.injured) {
+    injurePlayer(M, victim);
   }
   say(M, `Foul by ${tackler.name} on ${victim.name}.${cardText}`);
   if (inBox) {
@@ -376,8 +470,11 @@ export function stageSetPiece(M, restart) {
   }
   const label = RESTART_LABELS[restart.kind] || 'RESTART';
   showBanner(M, label, `${M.teamDefs[restart.team].name} ball`, restart.kind === 'penalty' ? 2.4 : 1.5);
-  if (restart.kind === 'corner') say(M, pick(M, COMMENTARY.corner));
-  if (restart.kind === 'penalty') say(M, `Penalty to ${M.teamDefs[restart.team].name}! ${taker ? taker.name : ''} places the ball.`);
+  if (restart.kind === 'corner') say(M, pick(M, 'corner'));
+  if (restart.kind === 'penalty') {
+    say(M, `${pick(M, 'penalty')} Penalty to ${M.teamDefs[restart.team].name}! ${taker ? taker.name : ''} places the ball.`);
+    recordHighlight(M, 'penalty', restart.team, `Penalty to ${M.teamDefs[restart.team].name}`);
+  }
 }
 
 function deliverSetPiece(M) {
@@ -444,9 +541,23 @@ function onGoal(M, side) {
   if (scorer) {
     scorer.goals++;
     scorer.celebrateT = 3;
-    M.scorers.push({ team: scoringTeam, name: scorer.name, minute: matchMinute(M) + 1 });
-    say(M, `GOAL! ${scorer.fullName} scores for ${M.teamDefs[scoringTeam].name}! ${pick(M, COMMENTARY.goal)}`);
+    scorer.rating = clamp(scorer.rating + 1.1, 4.5, 10);
+    M.scorers.push({
+      team: scoringTeam, name: scorer.name, fullName: scorer.fullName,
+      rosterId: scorer.rosterId, minute: matchMinute(M) + 1,
+    });
+    say(M, goalCommentary(M.rng, scorer.fullName, M.teamDefs[scoringTeam].name,
+      M.score, matchMinute(M) + 1, M.stadium));
+    recordHighlight(M, 'goal', scoringTeam,
+      `GOAL ${scorer.name} — ${M.teamDefs[0].short} ${M.score[0]}–${M.score[1]} ${M.teamDefs[1].short}`);
+    // Freeze the last seconds of play as a replayable goal clip.
+    M.goalClips.push({
+      scorer: scorer.name, team: scoringTeam, minute: matchMinute(M) + 1,
+      frames: M.replayFrames.slice(-90),
+    });
+    if (M.goalClips.length > 8) M.goalClips.shift();
   }
+  M.momentum = clamp(M.momentum + (scoringTeam === 0 ? 0.55 : -0.55), -1, 1);
   for (const p of M.players) {
     if (p.team === scoringTeam && !p.sentOff) p.celebrateT = Math.max(p.celebrateT, 1.6 + M.rng());
   }
@@ -481,17 +592,22 @@ function spawnConfetti(M, side) {
 }
 
 function endHalf(M) {
+  for (const team of [0, 1]) {
+    M.stats.distanceKm[team] = Math.round(
+      M.players.filter((p) => p.team === team)
+        .reduce((sum, p) => sum + (p.distanceCovered || 0), 0) / 100) / 10;
+  }
   playWhistle(M.half === 1 ? 2 : 3);
   if (M.half === 1) {
     M.phase = 'halftime';
     M.phaseT = M.demoMode ? 1.2 : 4.5;
-    say(M, `${pick(M, COMMENTARY.halftime)} ${M.teamDefs[0].short} ${M.score[0]} — ${M.score[1]} ${M.teamDefs[1].short}.`);
+    say(M, `${pick(M, 'halftime')} ${M.teamDefs[0].short} ${M.score[0]} — ${M.score[1]} ${M.teamDefs[1].short}.`);
     showBanner(M, 'HALF TIME', `${M.teamDefs[0].name} ${M.score[0]} — ${M.score[1]} ${M.teamDefs[1].name}`, 3.4);
   } else {
     M.phase = 'fulltime';
     M.phaseT = 0;
     M.finished = true;
-    say(M, `${pick(M, COMMENTARY.fulltime)} ${M.teamDefs[0].short} ${M.score[0]} — ${M.score[1]} ${M.teamDefs[1].short}.`);
+    say(M, fullTimeCommentary(M.rng, M.teamDefs[0].name, M.teamDefs[1].name, M.score));
     const winner = M.score[0] === M.score[1] ? null : M.score[0] > M.score[1] ? 0 : 1;
     showBanner(M, 'FULL TIME', winner === null
       ? `Honours even, ${M.score[0]} — ${M.score[1]}`
@@ -523,7 +639,10 @@ function computeAssignments(M) {
     const sorted = M.players
       .filter((p) => p.team === defending && !p.sentOff && p.role !== 'GK')
       .sort((a, b) => Math.hypot(a.x - ball.x, a.y - ball.y) - Math.hypot(b.x - ball.x, b.y - ball.y));
-    const pressCount = M.difficulty.press > 1 ? 2 : 1;
+    const tacticPressers = M.tacticMods[defending].pressers;
+    const pressCount = defending === M.userTeam && !M.demoMode
+      ? Math.max(1, tacticPressers)
+      : clamp(tacticPressers + (M.difficulty.press > 1 ? 1 : 0), 0, 2);
     for (let i = 0; i < Math.min(pressCount, sorted.length); i++) {
       // The user's own player is theirs to command; team-mates still press.
       if (sorted[i].id !== M.activeId || M.demoMode) M.pressers.add(sorted[i].id);
@@ -616,7 +735,28 @@ function updateUserPlayer(M, player, dt) {
   const aim = input.aimPoint();
 
   if (hasBall && M.phase === 'play') {
-    if (input.passPressed() && player.kickCooldown <= 0) {
+    // Skill move (U): a burst past the nearest marker — pace and timing
+    // decide whether you glide by or run into him.
+    if (input.skillPressed() && M.skillCooldown <= 0 && player.kickCooldown <= 0) {
+      M.skillCooldown = 2.4;
+      const marker = M.players
+        .filter((o) => o.team !== player.team && !o.sentOff && o.role !== 'GK')
+        .sort((a, b) => Math.hypot(a.x - player.x, a.y - player.y) - Math.hypot(b.x - player.x, b.y - player.y))[0];
+      const burst = 6.5 + (player.pace - 70) * 0.09;
+      const side = marker && marker.y > player.y ? -1 : 1;
+      player.vx += Math.cos(player.dir) * burst;
+      player.vy += Math.sin(player.dir) * burst + side * 2.2;
+      player.stamina = clamp(player.stamina - 0.05, 0.12, 1);
+      if (marker && Math.hypot(marker.x - player.x, marker.y - player.y) < 2.6 &&
+          M.rng() < 0.32 + (marker.defend - player.pace) * 0.008) {
+        ball.owner = marker;
+        ball.lastTouchTeam = marker.team;
+        say(M, `${marker.name} reads the trick and steps in!`);
+      } else {
+        say(M, `${player.name} glides past his man — lovely feet!`);
+        player.rating = clamp(player.rating + 0.08, 4.5, 10);
+      }
+    } else if (input.passPressed() && player.kickCooldown <= 0) {
       const receiver = choosePassReceiver(M, player, aim, false);
       if (receiver) passTo(M, player, receiver, 'pass');
       else passToPoint(M, player, aim.x, aim.y, 'pass');
@@ -744,7 +884,11 @@ function updatePossession(M, dt) {
     if (M.rng() < catchChance) {
       gatherBall(M, player);
       M.stats.saves[player.team]++;
-      say(M, `${player.name} gathers it. ${pick(M, COMMENTARY.save)}`);
+      player.rating = clamp(player.rating + 0.35, 4.5, 10);
+      if ((M.ball.shotXg || 0) >= 0.3) {
+        recordHighlight(M, 'save', player.team, `${player.name} denies a big chance`);
+      }
+      say(M, `${player.name} gathers it. ${pick(M, 'save')}`);
       playSave();
     } else if (M.rng() < 0.55 * placementFactor) {
       // Parried away from goal, into the danger zone or behind.
@@ -757,7 +901,8 @@ function updatePossession(M, dt) {
       ball.passInfo = null;
       M.passKind = null;
       M.stats.saves[player.team]++;
-      say(M, `${player.name} beats it away! ${pick(M, COMMENTARY.save)}`);
+      player.rating = clamp(player.rating + 0.3, 4.5, 10);
+      say(M, `${player.name} beats it away! ${pick(M, 'save')}`);
       playSave();
       setCrowdExcitement(0.85);
     }
@@ -772,7 +917,7 @@ function updatePossession(M, dt) {
         ball.passInfo.offsideIds.has(player.id) && M.phase === 'play') {
       M.stats.offsides[player.team]++;
       playWhistle(1);
-      say(M, `Offside against ${player.name}. ${pick(M, COMMENTARY.offside)}`);
+      say(M, `Offside against ${player.name}. ${pick(M, 'offside')}`);
       stageSetPiece(M, { kind: 'freekick', team: 1 - player.team, x: player.x, y: player.y });
       showBanner(M, 'OFFSIDE', `${M.teamDefs[player.team].name} caught beyond the line`, 1.6);
       return;
@@ -809,10 +954,146 @@ function gatherBall(M, player) {
   if (player.team === M.userTeam && player.role !== 'GK') M.activeId = player.id;
 }
 
+// ---- Substitutions, injuries, tactics on the fly ---------------------------
+
+// Bring on the freshest bench player for the most tired (or injured)
+// outfielder. Five substitutions per side, as in the modern laws.
+export function makeSubstitution(M, team, forcedPlayer) {
+  if (M.subsUsed[team] >= M.maxSubs) {
+    if (team === M.userTeam) say(M, 'No substitutions left.');
+    return null;
+  }
+  const bench = M.benches[team].filter((p) => !p.sentOff && !p.injured);
+  if (!bench.length) return null;
+  const off = forcedPlayer || M.players
+    .filter((p) => p.team === team && !p.sentOff && p.role !== 'GK')
+    .sort((a, b) => (a.injured ? 0 : a.stamina) - (b.injured ? 0 : b.stamina))[0];
+  if (!off) return null;
+  const on = bench.sort((a, b) =>
+    (b.role === off.role ? 10 : 0) + b.overall - ((a.role === off.role ? 10 : 0) + a.overall))[0];
+  M.benches[team] = M.benches[team].filter((p) => p !== on);
+  on.team = team;
+  on.slot = off.slot;
+  on.role = off.role;
+  on.homeX = off.homeX;
+  on.homeY = off.homeY;
+  on.x = off.x;
+  on.y = clamp(off.y, -PITCH.halfWidth + 2, PITCH.halfWidth - 2);
+  on.vx = 0; on.vy = 0;
+  on.stamina = 1;
+  on.onBench = false;
+  off.sentOff = true; // substituted players do not return
+  off.x = 0;
+  off.y = PITCH.halfWidth + 6;
+  if (M.ball.owner === off) M.ball.owner = on;
+  if (M.activeId === off.id) M.activeId = on.id;
+  M.players.push(on);
+  M.subsUsed[team]++;
+  say(M, `${pick(M, 'substitution')} ${on.name} replaces ${off.name} for ${M.teamDefs[team].name} (${M.subsUsed[team]}/${M.maxSubs}).`);
+  recordHighlight(M, 'sub', team, `${on.name} on for ${off.name}`);
+  return on;
+}
+
+export function injurePlayer(M, player) {
+  player.injured = true;
+  player.rating = clamp(player.rating - 0.3, 4.5, 10);
+  if (player.team === 0) M.injuredList.push(player.rosterId);
+  say(M, `${pick(M, 'injury')} ${player.name} cannot continue.`);
+  recordHighlight(M, 'injury', player.team, `${player.name} injured`);
+  if (M.subsUsed[player.team] < M.maxSubs) {
+    makeSubstitution(M, player.team, player);
+  } else {
+    player.sentOff = true;
+    player.x = 0;
+    player.y = PITCH.halfWidth + 6;
+    if (M.ball.owner === player) M.ball.owner = null;
+  }
+}
+
+// T cycles your mentality mid-match: chase the game or shut up shop.
+export function cycleMentality(M) {
+  const label = cycleTactic(M.tactics[0], 'mentality', 1);
+  M.tacticMods[0] = tacticModifiers(M.tactics[0]);
+  say(M, `Tactical change: mentality is now ${label}.`);
+  showBanner(M, label.toUpperCase(), `Mentality · ${M.tactics[0].formation}`, 1.4);
+  return label;
+}
+
+export function setUserTactics(M, tactics) {
+  M.tactics[0] = tactics;
+  M.tacticMods[0] = tacticModifiers(tactics);
+}
+
+// ---- Goal replays -----------------------------------------------------------
+// Positions are sampled ten times a second into a rolling buffer; on a goal
+// the last nine seconds become a clip the full-time screen can replay.
+
+let replaySampleT = 0;
+function recordReplayFrame(M, dt) {
+  replaySampleT += dt;
+  if (replaySampleT < 0.1) return;
+  replaySampleT = 0;
+  M.replayFrames.push({
+    ball: { x: M.ball.x, y: M.ball.y, z: M.ball.z },
+    players: M.players.filter((p) => !p.sentOff).map((p) => ({ id: p.id, x: p.x, y: p.y, dir: p.dir })),
+    score: [...M.score],
+    minute: matchMinute(M) + 1,
+  });
+  if (M.replayFrames.length > 160) M.replayFrames.shift();
+}
+
+export function startGoalReplay(M, clipIndex) {
+  const clip = M.goalClips[clipIndex ?? M.goalClips.length - 1];
+  if (!clip || !clip.frames.length) return false;
+  M.replay = { clip, t: 0, returnPhase: M.phase };
+  M.savedPositions = M.players.map((p) => ({ id: p.id, x: p.x, y: p.y, dir: p.dir }));
+  M.savedBall = { x: M.ball.x, y: M.ball.y, z: M.ball.z };
+  return true;
+}
+
+function updateReplay(M, dt) {
+  const replay = M.replay;
+  replay.t += dt * 0.55; // slow motion
+  const frames = replay.clip.frames;
+  const index = Math.min(frames.length - 1, Math.floor(replay.t / 0.1));
+  const frame = frames[index];
+  M.ball.x = frame.ball.x;
+  M.ball.y = frame.ball.y;
+  M.ball.z = frame.ball.z;
+  for (const spot of frame.players) {
+    const player = playerById(M, spot.id);
+    if (player) { player.x = spot.x; player.y = spot.y; player.dir = spot.dir; }
+  }
+  if (index >= frames.length - 1 && replay.t > frames.length * 0.1 + 0.8) {
+    endGoalReplay(M);
+  }
+}
+
+export function endGoalReplay(M) {
+  if (!M.replay) return;
+  for (const spot of M.savedPositions || []) {
+    const player = playerById(M, spot.id);
+    if (player) { player.x = spot.x; player.y = spot.y; player.dir = spot.dir; }
+  }
+  if (M.savedBall) { M.ball.x = M.savedBall.x; M.ball.y = M.savedBall.y; M.ball.z = M.savedBall.z; }
+  M.replay = null;
+}
+
+// Man of the match: highest rating on the pitch.
+export function manOfTheMatch(M) {
+  return [...M.players]
+    .filter((p) => p.role !== 'GK' || p.rating > 7)
+    .sort((a, b) => b.rating - a.rating)[0] || null;
+}
+
 // ---- The per-frame update -------------------------------------------------
 
 export function updateMatch(M, dt) {
   if (M.paused) return;
+  if (M.replay) {
+    updateReplay(M, dt);
+    return;
+  }
   if (M.banner) {
     M.banner.t -= dt;
     if (M.banner.t <= 0) M.banner = null;
@@ -902,6 +1183,20 @@ export function updateMatch(M, dt) {
 
   // Open play.
   M.halfElapsed += dt;
+  M.skillCooldown = Math.max(0, M.skillCooldown - dt);
+  recordReplayFrame(M, dt);
+  if (!M.demoMode && input.subPressed()) makeSubstitution(M, M.userTeam);
+  // The AI manager freshens legs late on; in demo mode both sides do.
+  M.autoSubT = (M.autoSubT || 0) + dt;
+  if (M.autoSubT > 22 && M.half === 2 && M.halfElapsed > M.halfSeconds * 0.5) {
+    M.autoSubT = 0;
+    const aiTeams = M.demoMode ? [0, 1] : [1];
+    for (const team of aiTeams) {
+      const tired = M.players.filter((pl) => pl.team === team && !pl.sentOff && pl.role !== 'GK' && pl.stamina < 0.4);
+      if (tired.length && M.rng() < 0.75) makeSubstitution(M, team);
+    }
+  }
+  if (!M.demoMode && input.tacticsPressed()) cycleMentality(M);
   computeAssignments(M);
   const controlled = userControlledPlayer(M);
 
@@ -924,7 +1219,11 @@ export function updateMatch(M, dt) {
   const frameHit = collideWithGoalFrame(M.ball);
   if (frameHit === 'post') {
     playPostClang();
-    say(M, pick(M, COMMENTARY.post));
+    if (M.ball.lastKicker) {
+      M.stats.woodwork[M.ball.lastKicker.team]++;
+      recordHighlight(M, 'post', M.ball.lastKicker.team, `${M.ball.lastKicker.name} hits the woodwork`);
+    }
+    say(M, pick(M, 'post'));
     M.ball.lastTouchTeam = M.ball.lastKicker ? M.ball.lastKicker.team : M.ball.lastTouchTeam;
     setCrowdExcitement(0.9);
   }
@@ -975,5 +1274,12 @@ export function matchSummary(M) {
     ball: { x: +M.ball.x.toFixed(2), y: +M.ball.y.toFixed(2), owner: M.ball.owner ? M.ball.owner.name : null },
     stats: JSON.parse(JSON.stringify(M.stats)),
     scorers: M.scorers.map((s) => `${s.name} ${s.minute}'`),
+    stadium: M.stadium,
+    tactics: M.tactics.map((t) => `${t.formation}`),
+    subsUsed: [...M.subsUsed],
+    highlights: M.highlights.map((h) => `${h.minute}' ${h.text}`),
+    goalClips: M.goalClips.length,
+    momentum: +M.momentum.toFixed(2),
+    motm: (() => { const m = manOfTheMatch(M); return m ? `${m.name} ${m.rating.toFixed(1)}` : null; })(),
   };
 }
